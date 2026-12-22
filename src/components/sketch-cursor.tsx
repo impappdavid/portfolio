@@ -103,7 +103,7 @@ export default function SketchCursor() {
 
       // the click sound (it plays with reduced motion too, it isn't motion)
       const el = e.target as Element | null;
-      if (!el?.closest?.(TEXTFIELD)) playClick(!!el?.closest?.(INTERACTIVE));
+      if (!el?.closest?.(TEXTFIELD)) playClick();
 
       if (reduce) return;
 
