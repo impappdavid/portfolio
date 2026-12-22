@@ -258,7 +258,6 @@ width: 0;
   mix-blend-mode: normal;
 }
 
-@custom-variant dark (&:where(.dark, .dark *));
 
 html.custom-cursor,
 html.custom-cursor * {

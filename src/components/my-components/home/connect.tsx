@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Caveat } from "next/font/google";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import type { MotionStyle } from "framer-motion";
 import ChristmasGift from "@/components/my-components/home/christmas-gift";
+
 
 const handwriting = Caveat({ subsets: ["latin"], weight: ["500", "700"] });
 
@@ -43,7 +45,7 @@ const UNDERLINE_VARS = {
   "--u-bd": curve("%233f3f46"), // resting line, dark mode  (zinc-700)
   "--u-hl": curve("%230ea5e9"), // hover line, light mode   (sky-500)
   "--u-hd": curve("%2338bdf8"), // hover line, dark mode    (sky-400)
-} as React.CSSProperties;
+} as MotionStyle;
 
 // Layer 1 (top) = the blue hover line that grows. Layer 2 = the resting line.
 const underline =

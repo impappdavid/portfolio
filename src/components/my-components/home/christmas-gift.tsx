@@ -16,6 +16,17 @@ const inSeason = () => {
   return d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6);
 };
 
+/* Framer Motion's `pathLength` in `animate`/`initial` only accepts
+   CustomValueType/MotionValue, not plain numbers, in this version.
+   We build the sparkle targets once and cast via `any` so the JSX
+   below stays clean. */
+const sparkleAnim = (open: boolean, i: number) =>
+  ({
+    pathLength: open ? 1 : 0,
+    opacity: open ? 1 : 0,
+    transition: { duration: 0.4, delay: open ? 0.15 + i * 0.07 : 0 },
+  }) as any;
+
 function HandArrow() {
   return (
     <svg
@@ -218,11 +229,7 @@ export default function ChristmasGift() {
                   stroke={s.c}
                   strokeWidth={1.6}
                   initial={false}
-                  animate={{ pathLength: open ? 1 : 0, opacity: open ? 1 : 0 }}
-                  transition={{
-                    duration: 0.4,
-                    delay: open ? 0.15 + i * 0.07 : 0,
-                  }}
+                  animate={sparkleAnim(open, i)}
                 />
               ))}
 

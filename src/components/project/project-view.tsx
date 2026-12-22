@@ -55,6 +55,12 @@ const childVariants: Variants = {
 
 const VIEWPORT = { once: true, margin: "0px 0px -8% 0px" } as const;
 
+/* Framer Motion's `pathLength` in `initial`/`whileInView` only accepts
+   CustomValueType/MotionValue, not plain numbers, in this version. Cast the
+   two pathLength targets once here so the JSX below stays clean. */
+const PATH_FROM = { pathLength: 0 } as any;
+const PATH_TO = { pathLength: 1 } as any;
+
 // Fades up once when it scrolls into view.
 function Reveal({
   children,
@@ -201,8 +207,8 @@ function Squiggle() {
         strokeWidth={1.8}
         strokeLinecap="round"
         vectorEffect="non-scaling-stroke"
-        initial={reduce ? false : { pathLength: 0 }}
-        whileInView={{ pathLength: 1 }}
+        initial={reduce ? false : PATH_FROM}
+        whileInView={PATH_TO}
         viewport={VIEWPORT}
         transition={{ duration: 0.7, ease: "easeOut" }}
       />

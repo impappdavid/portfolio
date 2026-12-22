@@ -64,6 +64,15 @@ function shorten(p: string) {
 }
 
 /* -------------------------------------------------------------------------- */
+/*  Framer Motion's `pathLength` typing is very strict in `initial`/`animate` */
+/*  (it wants CustomValueType / MotionValue, not plain numbers). We cast the  */
+/*  two tiny objects once here so the rest of the file stays clean.           */
+/* -------------------------------------------------------------------------- */
+
+const PATH_FROM = { pathLength: 0 } as any;
+const PATH_TO = { pathLength: 1 } as any;
+
+/* -------------------------------------------------------------------------- */
 /*  Drawings                                                                  */
 /* -------------------------------------------------------------------------- */
 
@@ -206,14 +215,14 @@ function Stroke({
   reduce: boolean | null;
   w?: number;
 }) {
-  const initial = reduce ? false : { pathLength: 0 };
+  const initial = reduce ? false : PATH_FROM;
   return (
     <>
       <motion.path
         d={d}
         strokeWidth={w}
         initial={initial}
-        animate={{ pathLength: 1 }}
+        animate={PATH_TO}
         transition={{ duration: 0.9, delay, ease: "easeOut" }}
       />
       <g transform="translate(3 2)" opacity={0.5}>
@@ -221,7 +230,7 @@ function Stroke({
           d={d}
           strokeWidth={1.4}
           initial={initial}
-          animate={{ pathLength: 1 }}
+          animate={PATH_TO}
           transition={{ duration: 0.9, delay: delay + 0.12, ease: "easeOut" }}
         />
       </g>
@@ -451,7 +460,7 @@ export default function NotFoundScene() {
     s.dig[i].v += (Math.random() < 0.5 ? -1 : 1) * power;
     clack(i);
   };
-   const goZero = () => {
+  const goZero = () => {
     if (s.leaving) return;
     poke(1, 26);
     walkTo(s, ZERO_X, () => {
@@ -763,8 +772,8 @@ export default function NotFoundScene() {
             strokeWidth={1.8}
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
-            initial={reduce ? false : { pathLength: 0 }}
-            animate={{ pathLength: 1 }}
+            initial={reduce ? false : PATH_FROM}
+            animate={PATH_TO}
             transition={{ duration: 0.8, delay: 2.6, ease: "easeOut" }}
           />
         </svg>
@@ -787,7 +796,7 @@ export default function NotFoundScene() {
             </span>
           </Link>
 
-          
+
         </div>
       </div>
     </main>

@@ -28,6 +28,16 @@ const ARROW = "M4 3 L4 19 L8.5 15 L11.5 21.5 L14 20.5 L11 14 L17 14 Z";
 const ARROW_2 =
   "M4.4 2.6 L3.7 19.4 L8.8 14.6 L11.8 21 L14.2 20.2 L11.3 13.6 L17.4 14.4 Z";
 
+/* Framer Motion's `pathLength` in `initial`/`animate` only accepts
+   CustomValueType/MotionValue (or [null, ...] for keyframes), not plain
+   numbers or number arrays, in this version. Build the two targets once
+   here and cast via `any` so the JSX below stays clean. */
+const TICK_INITIAL = { pathLength: 0, opacity: 1 } as any;
+const TICK_ANIMATE = {
+  pathLength: [0, 1, 1],
+  opacity: [1, 1, 0],
+} as any;
+
 /* -------------------------------------------------------------------------- */
 /*  Click effect: a few tiny pencil ticks, nothing else                       */
 /* -------------------------------------------------------------------------- */
@@ -211,8 +221,8 @@ export default function SketchCursor() {
                   key={i}
                   d={d}
                   strokeWidth={1.4}
-                  initial={{ pathLength: 0, opacity: 1 }}
-                  animate={{ pathLength: [0, 1, 1], opacity: [1, 1, 0] }}
+                  initial={TICK_INITIAL}
+                  animate={TICK_ANIMATE}
                   transition={{
                     duration: 0.32,
                     times: [0, 0.45, 1],

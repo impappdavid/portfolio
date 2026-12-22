@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import {   Music, Rocket, CircleDot, PenTool, Gamepad2 } from "lucide-react";
+import { AnimatePresence, motion, type Variants } from "framer-motion";
+import { Music, Rocket, CircleDot, PenTool, Gamepad2 } from "lucide-react";
 import { SketchDefs } from "./animations/stickman";
 
-import { Dices, Mountain, Orbit,} from "lucide-react";
+import { Dices, Mountain, Orbit } from "lucide-react";
 
 export type SceneId =
   | "rocket"
@@ -80,19 +80,22 @@ function Divider() {
   );
 }
 
-const underline = {
+/* Framer Motion's `Variants` type only accepts CustomValueType/MotionValue
+   for `pathLength` (not plain numbers) in this version. Cast the two
+   variant objects once here so the JSX below stays clean and typed. */
+const underline: Variants = {
   rest: { pathLength: 0, opacity: 0 },
   hover: { pathLength: 0.5, opacity: 1, transition: { duration: 0.28 } },
-};
+} as any;
 
-const iconWiggle = {
+const iconWiggle: Variants = {
   rest: { rotate: 0, scale: 1 },
   hover: {
     rotate: [0, -14, 10, -4, 0],
     scale: 1.12,
     transition: { duration: 0.45 },
   },
-};
+} as any;
 
 export default function AnimationMenu({
   open,
