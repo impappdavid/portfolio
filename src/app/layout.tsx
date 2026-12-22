@@ -9,12 +9,73 @@ import PageTransition from "@/components/page-transition";
 import GoUp from "@/components/go-up";
 import { Analytics } from "@vercel/analytics/react";
 
+const siteUrl = "https://portfolio-impappdavids.vercel.app";
+
+const description =
+  "Explore the portfolio of Dávid Papp, a developer building interactive websites, creative digital experiences and software projects.";
+
 export const metadata: Metadata = {
-  title: "David Papp",
-  description: "This is my portfolio.",
+  metadataBase: new URL(siteUrl),
+
+  title: {
+    default: "Dávid Papp | Developer Portfolio & Projects",
+    template: "%s | Dávid Papp",
+  },
+
+  description,
+
+  applicationName: "Dávid Papp Portfolio",
+
+  authors: [{ name: "Dávid Papp" }],
+  creator: "Dávid Papp",
+  publisher: "Dávid Papp",
+
+  alternates: {
+    canonical: "/",
+  },
+
   icons: {
     icon: "/favicon.png",
     apple: "/favicon.png",
+  },
+
+  openGraph: {
+    type: "website",
+    locale: "en_US",
+    url: siteUrl,
+    siteName: "Dávid Papp",
+    title: "Dávid Papp | Developer Portfolio & Projects",
+    description,
+    images: [
+      {
+        url: "/opengraph-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Dávid Papp - Developer Portfolio",
+      },
+    ],
+  },
+
+  twitter: {
+    card: "summary_large_image",
+    title: "Dávid Papp | Developer Portfolio & Projects",
+    description,
+    images: [
+      {
+        url: "/twitter-image.png",
+        alt: "Dávid Papp - Developer Portfolio",
+      },
+    ],
+  },
+
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+    },
   },
 };
 
@@ -33,8 +94,9 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <SketchCursor />
-          
+
           {children}
+
           <ThemeString />
           <Snow />
           <PageTransition />
