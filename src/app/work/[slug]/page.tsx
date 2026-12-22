@@ -52,5 +52,5 @@ export default async function ProjectPage({
   const { slug } = await params;
   const project = await getProject(slug);
   if (!project) notFound();
-  return <ProjectView project={project} />;
+  return <ProjectView project={project} slug={slug} />;
 }

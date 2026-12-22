@@ -1,13 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { supabase } from "@/lib/supabase";
 
-/* -------------------------------------------------------------------------- */
-/*  Storage layer: localStorage for now, replace with Supabase later          */
-/* -------------------------------------------------------------------------- */
-
-const VIEW_COUNTS_KEY = "views:counts";
 const VIEWED_KEY = "views:viewed";
+/** Matches the 12 hour window in the increment_view() SQL function. */
+const VIEW_WINDOW_MS = 12 * 60 * 60 * 1000;
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -28,65 +26,97 @@ function write(key: string, value: unknown) {
 
 /** Total view count for each slug. */
 async function fetchViewCounts(
-  slugs: string[]
+  slugs: string[],
 ): Promise<Record<string, number>> {
-  const stored = read<Record<string, number>>(VIEW_COUNTS_KEY, {});
-  return Object.fromEntries(slugs.map((s) => [s, stored[s] ?? 0]));
+  if (slugs.length === 0) return {};
 
-  /* Supabase version:
   const { data, error } = await supabase
     .from("case_study_views")
     .select("slug, count")
     .in("slug", slugs);
   if (error) throw error;
-  const map = Object.fromEntries((data ?? []).map((r) => [r.slug, r.count]));
+
+  const map = Object.fromEntries(
+    (data ?? []).map((r) => [r.slug as string, r.count as number]),
+  );
   return Object.fromEntries(slugs.map((s) => [s, map[s] ?? 0]));
-  */
 }
 
-/** Has this browser already been counted for this slug? */
+/**
+ * Has this browser been counted for this slug in the last 12 hours?
+ * Old versions stored `true` here, which is ignored: only a recent
+ * timestamp counts.
+ */
 function hasViewed(slug: string): boolean {
-  return !!read<Record<string, boolean>>(VIEWED_KEY, {})[slug];
+  const at = read<Record<string, unknown>>(VIEWED_KEY, {})[slug];
+  return typeof at === "number" && Date.now() - at < VIEW_WINDOW_MS;
 }
 
 function setViewed(slug: string, value: boolean) {
-  const map = read<Record<string, boolean>>(VIEWED_KEY, {});
-  write(VIEWED_KEY, { ...map, [slug]: value });
+  const next = { ...read<Record<string, unknown>>(VIEWED_KEY, {}) };
+  if (value) next[slug] = Date.now();
+  else delete next[slug];
+  write(VIEWED_KEY, next);
 }
 
-/** Add one view for a slug. */
+/** Add one view for a slug. The database ignores repeats from the same visitor. */
 async function sendView(slug: string): Promise<void> {
-  const counts = read<Record<string, number>>(VIEW_COUNTS_KEY, {});
-  write(VIEW_COUNTS_KEY, { ...counts, [slug]: (counts[slug] ?? 0) + 1 });
-
-  /* Supabase version (using the SQL function from the notes below):
   const { error } = await supabase.rpc("increment_view", { p_slug: slug });
   if (error) throw error;
-  */
 }
 
 /* -------------------------------------------------------------------------- */
 /*  Hooks                                                                     */
 /* -------------------------------------------------------------------------- */
 
-/** Read-only view counts, for the home list. */
+/** Read-only view counts for the home list. Updates live. */
 export function useViews(slugs: string[]) {
   const [views, setViews] = useState<Record<string, number>>({});
 
   const key = slugs.join("|");
 
   useEffect(() => {
+    const list = key ? key.split("|") : [];
+    if (list.length === 0) return;
+
     let cancelled = false;
-    (async () => {
+
+    const load = async () => {
       try {
-        const counts = await fetchViewCounts(key ? key.split("|") : []);
+        const counts = await fetchViewCounts(list);
         if (!cancelled) setViews(counts);
       } catch (err) {
         console.warn("[views] failed to load:", err);
       }
-    })();
+    };
+    load();
+
+    // Live updates: a count changed on some other page or tab
+    const channel = supabase
+      .channel(`views:${Math.random().toString(36).slice(2)}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "case_study_views" },
+        (payload) => {
+          const row = payload.new as { slug?: string; count?: number };
+          if (!row.slug || typeof row.count !== "number") return;
+          const { slug, count } = row;
+          if (!list.includes(slug)) return;
+          setViews((prev) => ({ ...prev, [slug]: count }));
+        },
+      )
+      .subscribe();
+
+    // Catch up after the tab was in the background
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      supabase.removeChannel(channel);
     };
   }, [key]);
 
@@ -95,8 +125,8 @@ export function useViews(slugs: string[]) {
 
 /**
  * Call once on the case study detail page. Counts one view per browser per
- * slug. The flag is set before sending, so React strict mode's double effect
- * run in dev can't count twice.
+ * slug every 12 hours. The flag is set before sending, so React strict mode's
+ * double effect run in dev can't count twice.
  */
 export function useTrackView(slug: string) {
   useEffect(() => {

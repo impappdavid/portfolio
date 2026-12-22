@@ -2,126 +2,21 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { Caveat } from "next/font/google";
 import { MessageSquarePlus, X } from "lucide-react";
+import { supabase } from "@/lib/supabase";
+import {
+  fetchComments,
+  getReported,
+  markReported,
+  postComment as postCommentApi,
+  reportComment,
+  subscribeToComments,
+  type Anchor,
+  type Comment,
+} from "@/lib/comments";
 
-/* -------------------------------------------------------------------------- */
-/*  Types + example data                                                      */
-/* -------------------------------------------------------------------------- */
-
-/** Where a comment is attached: a section, a block inside it, and the quoted text. */
-export type Anchor = {
-  /** Section id from your JSON, or "summary" for the description. */
-  sectionId: string;
-  /** Index of the block inside that section. */
-  blockIndex: number;
-  /** The selected text. */
-  quote: string;
-};
-
-export type Comment = Anchor & {
-  id: string;
-  /** null = top-level comment, otherwise the id of the top-level comment it replies to */
-  parentId: string | null;
-  name: string;
-  body: string;
-  createdAt: string; // ISO
-  /** only used to show "just now" for comments posted in this session */
-  isNew?: boolean;
-};
-
-// Anchored to the Orbit text in test.json. On another case study these simply don't show.
-const EXAMPLE_COMMENTS: Comment[] = [
-  {
-    id: "c1",
-    parentId: null,
-    sectionId: "goals",
-    blockIndex: 0,
-    quote: "why simulations drift",
-    name: "Marta",
-    body: "This is the question I always skip. Most tutorials just make things move.",
-    createdAt: "2026-10-28T09:12:00Z",
-  },
-  {
-    id: "c2",
-    parentId: "c1",
-    sectionId: "goals",
-    blockIndex: 0,
-    quote: "why simulations drift",
-    name: "Author",
-    body: "Same here. It only bothered me once the energy started growing.",
-    createdAt: "2026-10-28T11:40:00Z",
-  },
-  {
-    id: "c3",
-    parentId: null,
-    sectionId: "goals",
-    blockIndex: 0,
-    quote: "make planets move",
-    name: "Daniel",
-    body: "Ha, guilty. My first version was exactly that.",
-    createdAt: "2026-10-29T08:05:00Z",
-  },
-  {
-    id: "c4",
-    parentId: null,
-    sectionId: "goals",
-    blockIndex: 1,
-    quote: "independent from rendering",
-    name: "Lena",
-    body: "Did separating the engine make headless benchmarks easy?",
-    createdAt: "2026-10-29T10:20:00Z",
-  },
-  {
-    id: "c5",
-    parentId: "c4",
-    sectionId: "goals",
-    blockIndex: 1,
-    quote: "independent from rendering",
-    name: "Author",
-    body: "Yes, benchmark mode is just the engine and a loop.",
-    createdAt: "2026-10-29T12:02:00Z",
-  },
-  {
-    id: "c6",
-    parentId: null,
-    sectionId: "physics",
-    blockIndex: 0,
-    quote: "softening term ε",
-    name: "Kovács Bence",
-    body: "What value of ε did you settle on?",
-    createdAt: "2026-10-30T16:22:00Z",
-  },
-  {
-    id: "c7",
-    parentId: null,
-    sectionId: "decisions",
-    blockIndex: 0,
-    quote: "energy error stays bounded over long orbital runs",
-    name: "Marta",
-    body: "Best short explanation of why symplectic matters that I have read.",
-    createdAt: "2026-10-31T07:30:00Z",
-  },
-  {
-    id: "c8",
-    parentId: null,
-    sectionId: "summary",
-    blockIndex: 0,
-    quote: "how well each one conserves energy",
-    name: "Daniel",
-    body: "Would love to see this compared with a Barnes-Hut tree.",
-    createdAt: "2026-11-01T07:30:00Z",
-  },
-  {
-    id: "c9",
-    parentId: null,
-    sectionId: "learnings",
-    blockIndex: 0,
-    quote: "summation order changes results",
-    name: "Lena",
-    body: "This one bit me in a physics sim too. Took days to find.",
-    createdAt: "2026-11-02T09:00:00Z",
-  },
-];
+const hand = Caveat({ subsets: ["latin", "latin-ext"], weight: ["500", "700"] });
 
 /* -------------------------------------------------------------------------- */
 /*  Helpers                                                                   */
@@ -144,6 +39,14 @@ function formatDate(iso: string) {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
 }
 
+const byDate = (a: Comment, b: Comment) =>
+  Date.parse(a.createdAt) - Date.parse(b.createdAt);
+
+const upsert = (list: Comment[], c: Comment) =>
+  list.some((p) => p.id === c.id)
+    ? list.map((p) => (p.id === c.id ? { ...c, isNew: c.isNew ?? p.isNew } : p))
+    : [...list, c];
+
 const blockKey = (a: { sectionId: string; blockIndex: number }) =>
   `${a.sectionId}:${a.blockIndex}`;
 
@@ -152,12 +55,47 @@ const normalize = (s: string) => s.replace(/\s+/g, " ").trim();
 const hideScrollbar =
   "[scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden";
 
-const inputClass =
-  "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm text-zinc-800 placeholder:text-zinc-400 transition-colors focus:border-blue-500 focus:outline-none dark:border-zinc-800 dark:text-zinc-100 lg:px-2.5 lg:py-1.5 lg:text-xs";
+/* ---- Sketch styling. The wobble only ever goes on border layers, never on  */
+/*      text, so the comments stay easy to read.                              */
 
+const WOBBLE = { filter: "url(#cm-sketch)" } as const;
+const ROUGH = "rounded-[10px_14px_11px_13px/13px_10px_14px_11px]";
+const ROUGH_S = "rounded-[8px_5px_9px_5px]";
+
+function CommentDefs() {
+  return (
+    <svg width="0" height="0" className="absolute" aria-hidden="true" focusable="false">
+      <defs>
+        <filter id="cm-sketch" x="-12%" y="-12%" width="124%" height="124%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="11" result="n" />
+          <feDisplacementMap in="SourceGraphic" in2="n" scale="1.6" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </defs>
+    </svg>
+  );
+}
+
+const inputClass =
+  "peer block w-full bg-transparent px-3 py-2 text-sm text-zinc-800 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 lg:px-2.5 lg:py-1.5 lg:text-[13px]";
+
+// Wrap an <input className="peer ..."> or <textarea className="peer ...">.
+function Field({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="relative">
+      {children}
+      <span
+        aria-hidden="true"
+        style={WOBBLE}
+        className={`pointer-events-none absolute inset-0 border-[1.5px] border-zinc-400 transition-colors peer-hover:border-zinc-500 peer-focus:border-sky-500 dark:border-zinc-600 dark:peer-hover:border-zinc-500 dark:peer-focus:border-sky-500 ${ROUGH}`}
+      />
+    </div>
+  );
+}
+
+// Highlights painted on the article text. Wavy underline = pencil, yellow = highlighter.
 const HIGHLIGHT_CSS = `
-::highlight(comment-quote) { background-color: rgba(59, 130, 246, 0.14); }
-::highlight(comment-quote-active) { background-color: rgba(59, 130, 246, 0.34); }
+::highlight(comment-quote) { background-color: rgba(14, 165, 233, 0.12); text-decoration: underline wavy rgba(14, 165, 233, 0.55); }
+::highlight(comment-quote-active) { background-color: rgba(14, 165, 233, 0.28); text-decoration: underline wavy rgba(14, 165, 233, 0.9); }
 ::highlight(comment-draft) { background-color: rgba(234, 179, 8, 0.38); }
 `;
 
@@ -285,13 +223,23 @@ function Switch({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={`relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-        checked ? "bg-blue-500" : "bg-zinc-300 dark:bg-zinc-700"
-      }`}
+      className="relative h-6 w-10 shrink-0 cursor-pointer rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
     >
       <span
-        className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-          checked ? "translate-x-4" : ""
+        aria-hidden="true"
+        style={WOBBLE}
+        className={`absolute inset-0 rounded-full border-[1.5px] transition-colors ${
+          checked
+            ? "border-sky-500 bg-sky-500/15"
+            : "border-zinc-400 dark:border-zinc-600"
+        }`}
+      />
+      <span
+        aria-hidden="true"
+        className={`absolute left-1 top-1 h-4 w-4 rounded-full border-[1.5px] transition-all ${
+          checked
+            ? "translate-x-4 border-sky-500 bg-sky-500"
+            : "border-zinc-500 bg-white dark:bg-zinc-900"
         }`}
       />
     </button>
@@ -312,11 +260,17 @@ export function CommentsToggle({
   return (
     <div className="mt-5 pl-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-zinc-500">Comments</span>
+        <span
+          className={`${hand.className} text-lg font-bold leading-5 text-zinc-500 dark:text-zinc-400`}
+        >
+          comments
+        </span>
         <Switch checked={show} onChange={onChange} label="Show comments" />
       </div>
-      <p className="mt-1.5 text-[11px] leading-snug text-zinc-400">
-        Select text to comment
+      <p
+        className={`${hand.className} mt-1 text-base leading-4 text-zinc-400`}
+      >
+        select text to comment
       </p>
     </div>
   );
@@ -331,16 +285,18 @@ function PanelHeader({
 }) {
   return (
     <div className="flex items-center justify-between">
-      <span className="text-xs font-medium text-zinc-800 dark:text-zinc-100">
+      <span
+        className={`${hand.className} text-xl font-bold leading-6 text-zinc-800 dark:text-zinc-100`}
+      >
         {title}
       </span>
       <button
         type="button"
         onClick={onClose}
         aria-label="Close"
-        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-zinc-400 transition-colors hover:text-sky-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
       >
-        <X className="h-3.5 w-3.5" aria-hidden="true" />
+        <X className="h-4 w-4" aria-hidden="true" />
       </button>
     </div>
   );
@@ -348,7 +304,8 @@ function PanelHeader({
 
 /**
  * Positions a box next to the article. Desktop: in the right margin, level
- * with `y`. Below lg: a bottom sheet.
+ * with `y`, and clear of the scroll string. Below lg: a bottom sheet. The
+ * header stays fixed and only the content scrolls.
  */
 function Floating({
   y,
@@ -377,77 +334,121 @@ function Floating({
       role="dialog"
       aria-label={label}
       style={{ "--y": `${y}px` } as React.CSSProperties}
-      className="pointer-events-auto fixed inset-x-0 bottom-0 z-[70] lg:absolute lg:inset-x-auto lg:bottom-auto lg:left-full lg:top-[var(--y)] lg:z-30 lg:ml-6 lg:w-52 xl:ml-8 xl:w-64"
+      className="pointer-events-auto fixed inset-x-0 bottom-0 z-[70] lg:absolute lg:inset-x-auto lg:bottom-auto lg:left-full lg:top-[var(--y)] lg:z-30 lg:ml-[4.25rem] lg:w-44 xl:w-64"
     >
       <motion.div
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 6 }}
         transition={{ duration: 0.2, ease: "easeOut" }}
-        className="flex max-h-[60vh] flex-col overflow-hidden rounded-t-2xl border border-zinc-300 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950 lg:max-h-[min(26rem,calc(100vh-9rem))] lg:rounded-xl lg:shadow-lg"
+        className="relative flex max-h-[60vh] flex-col lg:max-h-[min(26rem,calc(100vh-9rem))]"
       >
-        {/* Fixed header */}
-        <div className="shrink-0 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
-          <PanelHeader title={title} onClose={onClose} />
-        </div>
+        {/* Hand-drawn paper behind the content */}
+        <span
+          aria-hidden="true"
+          style={WOBBLE}
+          className="pointer-events-none absolute inset-0 rounded-t-[18px_14px_0_0] border-[1.5px] border-b-0 border-zinc-500 bg-white shadow-[3px_3px_0_0_rgba(24,24,27,0.15)] dark:border-zinc-500 dark:bg-zinc-950 dark:shadow-[3px_3px_0_0_rgba(228,228,231,0.1)] lg:rounded-[10px_14px_11px_13px/13px_10px_14px_11px] lg:border-b-[1.5px]"
+        />
 
-        {/* Scrolling content */}
-        <div
-          className={`min-h-0 flex-1 overflow-y-auto p-3 ${hideScrollbar}`}
-        >
-          {children}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-[16px] lg:rounded-[9px]">
+          {/* Fixed header */}
+          <div className="shrink-0 border-b border-dashed border-zinc-300 px-3 py-1.5 dark:border-zinc-700">
+            <PanelHeader title={title} onClose={onClose} />
+          </div>
+
+          {/* Scrolling content */}
+          <div
+            className={`min-h-0 flex-1 overflow-y-auto p-3 ${hideScrollbar}`}
+          >
+            {children}
+          </div>
         </div>
       </motion.div>
     </div>
   );
 }
 
+/**
+ * `onSubmit` resolves to an error message to show under the form, or null on
+ * success (the parent then closes the form).
+ */
 function Form({
   defaultName,
   submitLabel,
   rows,
+  asAuthor,
   onSubmit,
   onCancel,
 }: {
   defaultName: string;
   submitLabel: string;
   rows: number;
-  onSubmit: (name: string, body: string) => void;
+  asAuthor: boolean;
+  onSubmit: (name: string, body: string) => Promise<string | null>;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(defaultName);
   const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const canSubmit = name.trim().length > 0 && body.trim().length > 0;
-  const submit = () => {
-    if (canSubmit) onSubmit(name.trim(), body.trim());
+  const canSubmit =
+    !busy && name.trim().length > 0 && body.trim().length > 0;
+
+  const submit = async () => {
+    if (!canSubmit) return;
+    setBusy(true);
+    setError(null);
+    const err = await onSubmit(name.trim(), body.trim());
+    setBusy(false);
+    if (err) setError(err);
   };
 
   return (
     <div className="space-y-2">
-      <input
-        type="text"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        maxLength={NAME_MAX}
-        placeholder="Your name"
-        aria-label="Your name"
-        autoFocus={!defaultName}
-        className={inputClass}
-      />
-      <textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        maxLength={BODY_MAX}
-        rows={rows}
-        placeholder="Your message…"
-        aria-label="Your message"
-        autoFocus={!!defaultName}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") submit();
-        }}
-        className={`${inputClass} resize-none`}
-      />
+      {asAuthor && (
+        <p
+          className={`${hand.className} text-base font-bold leading-4 text-sky-500`}
+        >
+          posting as author
+        </p>
+      )}
+
+      <Field>
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={NAME_MAX}
+          placeholder="Your name"
+          aria-label="Your name"
+          autoFocus={!defaultName}
+          className={inputClass}
+        />
+      </Field>
+
+      <Field>
+        <textarea
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          maxLength={BODY_MAX}
+          rows={rows}
+          placeholder="Your message…"
+          aria-label="Your message"
+          autoFocus={!!defaultName}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") submit();
+          }}
+          className={`${inputClass} resize-none`}
+        />
+      </Field>
+
+      {error && (
+        <p role="alert" className="text-xs text-red-500">
+          {error}
+        </p>
+      )}
+
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs tabular-nums text-zinc-400">
           {body.length}/{BODY_MAX}
@@ -456,17 +457,17 @@ function Form({
           <button
             type="button"
             onClick={onCancel}
-            className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:hover:text-zinc-100"
+            className={`${hand.className} cursor-pointer px-1.5 text-lg font-bold leading-6 text-zinc-500 transition-colors hover:text-sky-500 focus:outline-none focus-visible:text-sky-500 dark:text-zinc-400`}
           >
-            Cancel
+            cancel
           </button>
           <button
             type="button"
             onClick={submit}
             disabled={!canSubmit}
-            className="cursor-pointer rounded-md bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900"
+            className={`${hand.className} ${ROUGH_S} cursor-pointer bg-zinc-900 px-3.5 py-0.5 text-lg font-bold leading-6 text-white transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900`}
           >
-            {submitLabel}
+            {busy ? "posting…" : submitLabel}
           </button>
         </div>
       </div>
@@ -477,31 +478,40 @@ function Form({
 function CommentItem({
   comment,
   onReply,
+  onReport,
   active,
+  reported,
 }: {
   comment: Comment;
   /** Leave undefined to hide the Reply button (used for replies). */
   onReply?: () => void;
+  /** Leave undefined to hide the Report button. */
+  onReport?: () => void;
   active?: boolean;
+  reported?: boolean;
 }) {
-  const isAuthor = comment.name === "Author";
+  const showReport = !!onReport && !comment.isAuthor && !comment.isNew;
 
   return (
     <div className="flex gap-2.5">
       <div
         aria-hidden="true"
-        className="flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full bg-zinc-200 text-xs font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300 lg:hidden"
+        className={`${hand.className} flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full border-[1.5px] border-zinc-400 text-lg font-bold leading-none text-zinc-600 dark:border-zinc-600 dark:text-zinc-300 lg:hidden`}
       >
         {comment.name.trim().charAt(0).toUpperCase() || "?"}
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-sm font-medium text-zinc-800 dark:text-zinc-100 lg:text-xs">
+          <span
+            className={`${hand.className} text-lg font-bold leading-5 text-zinc-800 dark:text-zinc-100`}
+          >
             {comment.name}
           </span>
-          {isAuthor && (
-            <span className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-500">
-              Author
+          {comment.isAuthor && (
+            <span
+              className={`${hand.className} rounded-[5px_3px_6px_3px] border-[1.5px] border-sky-500 px-1.5 text-base font-bold leading-4 text-sky-500`}
+            >
+              author
             </span>
           )}
           <span className="text-xs text-zinc-400 lg:text-[11px]">
@@ -509,23 +519,43 @@ function CommentItem({
           </span>
         </div>
 
-        <p className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-600 dark:text-zinc-300 lg:text-xs">
+        <p className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-700 dark:text-zinc-300 lg:text-[13px]">
           {comment.body}
         </p>
 
-        {onReply && (
-          <button
-            type="button"
-            onClick={onReply}
-            aria-expanded={active}
-            className={`mt-1 cursor-pointer text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
-              active
-                ? "text-blue-500"
-                : "text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
-            }`}
-          >
-            Reply
-          </button>
+        {(onReply || showReport) && (
+          <div className="mt-1 flex items-center gap-3">
+            {onReply && (
+              <button
+                type="button"
+                onClick={onReply}
+                aria-expanded={active}
+                className={`${hand.className} cursor-pointer text-base font-bold leading-5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
+                  active
+                    ? "text-sky-500"
+                    : "text-zinc-400 hover:text-sky-500"
+                }`}
+              >
+                reply
+              </button>
+            )}
+            {showReport &&
+              (reported ? (
+                <span
+                  className={`${hand.className} text-base font-bold leading-5 text-zinc-400`}
+                >
+                  reported
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onReport}
+                  className={`${hand.className} cursor-pointer text-base font-bold leading-5 text-zinc-400 transition-colors hover:text-red-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500`}
+                >
+                  report
+                </button>
+              ))}
+          </div>
         )}
       </div>
     </div>
@@ -540,26 +570,34 @@ function ThreadPanel({
   y,
   comments,
   savedName,
+  asAuthor,
+  reported,
   initialVisible,
   onClose,
   onReply,
+  onReport,
 }: {
   y: number;
   comments: Comment[];
   savedName: string;
+  asAuthor: boolean;
+  reported: Set<string>;
   /** How many threads to show at first (Infinity = all). */
   initialVisible: number;
   onClose: () => void;
-  onReply: (parent: Comment, name: string, body: string) => void;
+  onReply: (
+    parent: Comment,
+    name: string,
+    body: string,
+  ) => Promise<string | null>;
+  onReport: (comment: Comment) => void;
 }) {
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const [visible, setVisible] = useState(initialVisible);
 
   // Threads oldest first, replies oldest first, so it reads top to bottom.
   const { threads, repliesByParent } = useMemo(() => {
-    const sorted = [...comments].sort((a, b) =>
-      a.createdAt.localeCompare(b.createdAt),
-    );
+    const sorted = [...comments].sort(byDate);
     const map = new Map<string, Comment[]>();
     sorted
       .filter((c) => c.parentId)
@@ -570,6 +608,15 @@ function ThreadPanel({
       });
     return { threads: sorted.filter((c) => !c.parentId), repliesByParent: map };
   }, [comments]);
+
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // Right after posting: show the new comment, it's at the end of the thread
+    if (initialVisible === Infinity) {
+      endRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [initialVisible]);
 
   const shown = threads.slice(0, visible);
   const remaining = threads.length - shown.length;
@@ -586,32 +633,41 @@ function ThreadPanel({
           const replies = repliesByParent.get(t.id) ?? [];
           return (
             <div key={t.id}>
-              <p className="mb-2 line-clamp-2 border-l-2 border-blue-500/50 pl-2 text-xs text-zinc-400">
+              <p className="mb-2 line-clamp-2 border-l-2 border-dashed border-sky-500/60 pl-2 text-xs text-zinc-400">
                 {t.quote}
               </p>
 
               <CommentItem
                 comment={t}
                 active={replyingTo === t.id}
+                reported={reported.has(t.id)}
                 onReply={() =>
                   setReplyingTo((cur) => (cur === t.id ? null : t.id))
                 }
+                onReport={() => onReport(t)}
               />
 
               {(replies.length > 0 || replyingTo === t.id) && (
-                <div className="ml-3.5 mt-3 space-y-3 border-l border-zinc-300 pl-3 dark:border-zinc-800 lg:ml-1">
+                <div className="ml-3.5 mt-3 space-y-3 border-l border-dashed border-zinc-300 pl-3 dark:border-zinc-700 lg:ml-1">
                   {replies.map((r) => (
-                    <CommentItem key={r.id} comment={r} />
+                    <CommentItem
+                      key={r.id}
+                      comment={r}
+                      reported={reported.has(r.id)}
+                      onReport={() => onReport(r)}
+                    />
                   ))}
 
                   {replyingTo === t.id && (
                     <Form
                       defaultName={savedName}
-                      submitLabel="Reply"
+                      submitLabel="reply"
                       rows={3}
-                      onSubmit={(name, body) => {
-                        onReply(t, name, body);
-                        setReplyingTo(null);
+                      asAuthor={asAuthor}
+                      onSubmit={async (name, body) => {
+                        const err = await onReply(t, name, body);
+                        if (!err) setReplyingTo(null);
+                        return err;
                       }}
                       onCancel={() => setReplyingTo(null)}
                     />
@@ -621,21 +677,33 @@ function ThreadPanel({
             </div>
           );
         })}
+        <div ref={endRef} />
       </div>
 
       {remaining > 0 && (
         <button
           type="button"
           onClick={() => setVisible((v) => v + PAGE_SIZE)}
-          className="mt-4 w-full cursor-pointer rounded-lg border border-zinc-300 py-1.5 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:border-zinc-800 dark:hover:text-zinc-100"
+          className="group relative mt-4 w-full cursor-pointer py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
         >
-          Show {Math.min(PAGE_SIZE, remaining)} more
-          <span className="ml-1 text-zinc-400">· {remaining} left</span>
+          <span
+            aria-hidden="true"
+            style={WOBBLE}
+            className={`absolute inset-0 border-[1.5px] border-dashed border-zinc-400 transition-colors group-hover:border-sky-500 dark:border-zinc-600 ${ROUGH_S}`}
+          />
+          <span
+            className={`${hand.className} relative text-lg font-bold leading-5 text-zinc-500 transition-colors group-hover:text-sky-500 dark:text-zinc-400`}
+          >
+            show {Math.min(PAGE_SIZE, remaining)} more
+            <span className="ml-1 text-zinc-400">· {remaining} left</span>
+          </span>
         </button>
       )}
 
-      <p className="mt-4 text-[11px] leading-snug text-zinc-400">
-        Select other text in the article to add a new comment.
+      <p
+        className={`${hand.className} mt-4 text-base leading-4 text-zinc-400`}
+      >
+        select other text in the article to add a new comment
       </p>
     </Floating>
   );
@@ -648,10 +716,12 @@ function ThreadPanel({
 type Pending = { anchor: Anchor; x: number; y: number; below: boolean };
 
 /**
- * Text-selection comments. Render once inside <main> (which must be
- * `relative`). The article needs these attributes on every commentable block:
+ * Text-selection comments, stored in Supabase. Render once inside <main>
+ * (which must be `relative`). The article needs these attributes on every
+ * commentable block:
  *   data-comment-block  data-section={sectionId}  data-block={blockIndex}
  *
+ * `slug` identifies the page, e.g. "case-study:test" or "project:orbit".
  * `show` / `onShowChange` are controlled from outside so the switch can live
  * in the left nav (see CommentsToggle).
  */
@@ -664,15 +734,18 @@ export function Comments({
   show: boolean;
   onShowChange: (value: boolean) => void;
 }) {
-  const [comments, setComments] = useState<Comment[]>(EXAMPLE_COMMENTS);
+  const [comments, setComments] = useState<Comment[]>([]);
   const [openBlock, setOpenBlock] = useState<string | null>(null);
   const [composer, setComposer] = useState<Anchor | null>(null);
   const [composerY, setComposerY] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
   const [savedName, setSavedName] = useState("");
   const [positions, setPositions] = useState<Record<string, number>>({});
-
   const [justPosted, setJustPosted] = useState(false);
+  const [fallbackY, setFallbackY] = useState(0);
+  const [reported, setReported] = useState<Set<string>>(new Set());
+  const [isAuthorSession, setIsAuthorSession] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const layerRef = useRef<HTMLDivElement>(null);
   const rangeRef = useRef<Range | null>(null);
@@ -680,10 +753,77 @@ export function Comments({
   const holdRef = useRef(false); // true while the Comment button is being pressed
   const mouseDown = useRef(false);
   const refreshRef = useRef<() => void>(() => {});
+  const noticeTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     composerRef.current = composer;
   }, [composer]);
+
+  /* ---- load comments from Supabase -------------------------------------- */
+  useEffect(() => {
+    let cancelled = false;
+    setComments([]);
+
+    const load = () =>
+      fetchComments(slug)
+        .then((list) => {
+          if (cancelled) return;
+          // Keep existing objects (so "just now" stays), add new ones,
+          // drop ones that are gone
+          setComments((prev) => {
+            const old = new Map(prev.map((c) => [c.id, c]));
+            return list.map((c) => old.get(c.id) ?? c);
+          });
+        })
+        .catch((err) => console.warn("[comments] failed to load:", err));
+
+    load();
+
+    const unsubscribe = subscribeToComments(slug, {
+      onUpsert: (c) => setComments((prev) => upsert(prev, c)),
+      onRemove: (id) =>
+        setComments((prev) =>
+          prev.filter((p) => p.id !== id && p.parentId !== id),
+        ),
+    });
+
+    // Catch up after the tab was in the background
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [slug]);
+
+  // Reports this browser already sent
+  useEffect(() => {
+    setReported(new Set(getReported()));
+  }, []);
+
+  // Logged in = you (signups are off), only used to show "Posting as author".
+  // The database decides who is really the author.
+  useEffect(() => {
+    supabase.auth
+      .getSession()
+      .then(({ data }) => setIsAuthorSession(!!data.session));
+    const { data } = supabase.auth.onAuthStateChange((_event, session) =>
+      setIsAuthorSession(!!session),
+    );
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  const showNotice = useCallback((message: string) => {
+    setNotice(message);
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 6000);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
 
   /* ---- comments grouped per block --------------------------------------- */
 
@@ -905,46 +1045,71 @@ export function Comments({
     setComposer(null);
   };
 
-  const makeId = () =>
-    `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const HELD_MESSAGE =
+    "Thanks! Your comment is waiting for review and will appear once it's approved.";
 
-  const postComment = (name: string, body: string) => {
-    if (!composer) return;
-    setComments((prev) => [
-      ...prev,
-      {
-        ...composer,
-        id: makeId(),
-        parentId: null,
-        name,
-        body,
-        createdAt: new Date().toISOString(),
-        isNew: true,
-      },
-    ]);
+  const submitComment = async (
+    name: string,
+    body: string,
+  ): Promise<string | null> => {
+    if (!composer) return null;
+
+    const res = await postCommentApi({
+      ...composer,
+      slug,
+      parentId: null,
+      name,
+      body,
+    });
+    if (!res.ok) return res.error;
+
     setSavedName(name);
+
+    if (res.held) {
+      showNotice(HELD_MESSAGE);
+      closeComposer();
+      return null;
+    }
+
+    setComments((prev) => upsert(prev, res.comment));
+    // Open the thread where the comment was written, not at the top of the page
+    setFallbackY(composerY);
     onShowChange(true);
     setJustPosted(true);
     setOpenBlock(blockKey(composer));
     closeComposer();
+    return null;
   };
 
-  const postReply = (parent: Comment, name: string, body: string) => {
-    setComments((prev) => [
-      ...prev,
-      {
-        sectionId: parent.sectionId,
-        blockIndex: parent.blockIndex,
-        quote: parent.quote,
-        id: makeId(),
-        parentId: parent.id,
-        name,
-        body,
-        createdAt: new Date().toISOString(),
-        isNew: true,
-      },
-    ]);
+  const submitReply = async (
+    parent: Comment,
+    name: string,
+    body: string,
+  ): Promise<string | null> => {
+    const res = await postCommentApi({
+      sectionId: parent.sectionId,
+      blockIndex: parent.blockIndex,
+      quote: parent.quote,
+      slug,
+      parentId: parent.id,
+      name,
+      body,
+    });
+    if (!res.ok) return res.error;
+
     setSavedName(name);
+
+    if (res.held) showNotice(HELD_MESSAGE);
+    else setComments((prev) => upsert(prev, res.comment));
+    return null;
+  };
+
+  const report = (comment: Comment) => {
+    markReported(comment.id);
+    setReported((prev) => new Set(prev).add(comment.id));
+    reportComment(comment.id).catch((err) =>
+      console.warn("[comments] report failed:", err),
+    );
   };
 
   // Turning comments off also closes any open thread
@@ -979,13 +1144,16 @@ export function Comments({
   /* ---- render ----------------------------------------------------------- */
 
   const openY = openBlock
-    ? (bubbles.find((b) => b.key === openBlock)?.y ?? positions[openBlock] ?? 0)
+    ? (bubbles.find((b) => b.key === openBlock)?.y ??
+      positions[openBlock] ??
+      fallbackY)
     : 0;
   const openComments = openBlock ? (byBlock.get(openBlock) ?? []) : [];
 
   return (
     <>
       <style>{HIGHLIGHT_CSS}</style>
+      <CommentDefs />
 
       {/* Bubbles + panels. Same coordinate space as the article. */}
       <div
@@ -1013,9 +1181,19 @@ export function Comments({
                     exit={{ opacity: 0, scale: 0.6 }}
                     transition={{ duration: 0.2, ease: "easeOut" }}
                     style={{ top: b.y }}
-                    className="pointer-events-auto absolute right-0 z-10 flex h-6 min-w-6 cursor-pointer items-center justify-center rounded-full rounded-bl-[4px] border border-blue-500/40 bg-white px-1.5 text-[11px] font-medium tabular-nums text-blue-500 shadow-sm transition-colors hover:bg-blue-500 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-zinc-950 dark:hover:bg-blue-500 sm:left-full sm:right-auto sm:ml-1 lg:ml-6 xl:ml-8"
+                    // lg:ml-[4.25rem] keeps the bubble clear of the scroll string
+                    className="group pointer-events-auto absolute right-0 z-10 flex h-7 min-w-7 cursor-pointer items-center justify-center px-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:left-full sm:right-auto sm:ml-1 lg:ml-[3.5rem]"
                   >
-                    {b.count}
+                    <span
+                      aria-hidden="true"
+                      style={WOBBLE}
+                      className="absolute inset-0 rounded-full rounded-bl-[4px] border-[1.5px] border-black dark:border-white bg-white transition-colors group-hover:bg-black dark:bg-zinc-950 dark:group-hover:bg-white"
+                    />
+                    <span
+                      className={`${hand.className} relative text-lg font-bold leading-none tabular-nums text-black dark:text-white transition-colors group-hover:text-white dark:group-hover:text-black`}
+                    >
+                      {b.count}
+                    </span>
                   </motion.button>
                 ),
             )}
@@ -1028,9 +1206,12 @@ export function Comments({
               y={openY}
               comments={openComments}
               savedName={savedName}
+              asAuthor={isAuthorSession}
+              reported={reported}
               initialVisible={justPosted ? Infinity : PAGE_SIZE}
               onClose={() => setOpenBlock(null)}
-              onReply={postReply}
+              onReply={submitReply}
+              onReport={report}
             />
           )}
 
@@ -1039,17 +1220,18 @@ export function Comments({
               key="composer"
               y={composerY}
               label="New comment"
-              title="New comment"
+              title="new comment"
               onClose={closeComposer}
             >
-              <p className="mb-3 line-clamp-3 border-l-2 border-yellow-500/70 pl-2 text-xs text-zinc-400">
+              <p className="mb-3 line-clamp-3 border-l-2 border-dashed border-yellow-500/70 pl-2 text-xs text-zinc-400">
                 {composer.quote}
               </p>
               <Form
                 defaultName={savedName}
-                submitLabel="Post"
+                submitLabel="post"
                 rows={4}
-                onSubmit={postComment}
+                asAuthor={isAuthorSession}
+                onSubmit={submitComment}
                 onCancel={closeComposer}
               />
             </Floating>
@@ -1081,21 +1263,71 @@ export function Comments({
               x: "-50%",
               y: pending.below ? 0 : "-100%",
             }}
-            className="fixed z-[60] flex cursor-pointer items-center gap-1.5 rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-lg transition-colors hover:text-zinc-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:text-white"
+            className="group fixed z-[60] flex cursor-pointer items-center gap-1.5 px-3.5 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
           >
-            <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-            Comment
+            <span
+              aria-hidden="true"
+              style={WOBBLE}
+              className="absolute inset-0 rounded-full border-[1.5px] border-zinc-700 bg-white shadow-[2px_2px_0_0_rgba(24,24,27,0.25)] transition-colors group-hover:border-sky-500 dark:border-zinc-300 dark:bg-zinc-900 dark:shadow-[2px_2px_0_0_rgba(228,228,231,0.2)] dark:group-hover:border-sky-500"
+            />
+            <MessageSquarePlus
+              className="relative h-4 w-4 text-zinc-700 transition-colors group-hover:text-sky-500 dark:text-zinc-200"
+              aria-hidden="true"
+            />
+            <span
+              className={`${hand.className} relative text-lg font-bold leading-5 text-zinc-700 transition-colors group-hover:text-sky-500 dark:text-zinc-200`}
+            >
+              comment
+            </span>
           </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* "Waiting for review" message */}
+      <AnimatePresence>
+        {notice && (
+          <motion.div
+            key="notice"
+            role="status"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+            style={{ x: "-50%" }}
+            className="fixed bottom-20 left-1/2 z-[80] max-w-[90vw] px-4 py-2.5 lg:bottom-6 lg:max-w-sm"
+          >
+            <span
+              aria-hidden="true"
+              style={WOBBLE}
+              className={`absolute inset-0 border-[1.5px] border-zinc-500 bg-white shadow-[3px_3px_0_0_rgba(24,24,27,0.15)] dark:border-zinc-500 dark:bg-zinc-900 dark:shadow-[3px_3px_0_0_rgba(228,228,231,0.1)] ${ROUGH}`}
+            />
+            <p
+              className={`${hand.className} relative text-lg font-medium leading-5 text-zinc-700 dark:text-zinc-200`}
+            >
+              {notice}
+            </p>
+          </motion.div>
         )}
       </AnimatePresence>
 
       {/* Hint + switch (below lg, where the left nav isn't shown) */}
       <div
         data-comments-ui
-        className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-zinc-300 bg-white/90 py-1.5 pl-4 pr-2.5 text-xs text-zinc-500 shadow-lg backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/90 lg:hidden"
+        className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 py-1.5 pl-4 pr-2.5 lg:hidden"
       >
-        <span className="whitespace-nowrap">Select text to comment</span>
-        <Switch checked={show} onChange={onShowChange} label="Show comments" />
+        <span
+          aria-hidden="true"
+          style={WOBBLE}
+          className="absolute inset-0 rounded-full border-[1.5px] border-zinc-500 bg-white shadow-[2px_2px_0_0_rgba(24,24,27,0.15)] dark:border-zinc-500 dark:bg-zinc-900 dark:shadow-[2px_2px_0_0_rgba(228,228,231,0.1)]"
+        />
+        <span
+          className={`${hand.className} relative whitespace-nowrap text-lg font-bold leading-5 text-zinc-500 dark:text-zinc-400`}
+        >
+          select text to comment
+        </span>
+        <span className="relative">
+          <Switch checked={show} onChange={onShowChange} label="Show comments" />
+        </span>
       </div>
     </>
   );

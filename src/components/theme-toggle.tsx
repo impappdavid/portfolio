@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -21,24 +22,34 @@ export function ThemeToggle() {
 
   const isDark = resolvedTheme === "dark";
 
-  async function toggleTheme(e: React.MouseEvent<HTMLButtonElement>) {
+  async function toggleTheme(
+    e: React.MouseEvent<HTMLButtonElement>
+  ) {
     if (busy.current) return;
 
+    const request = new CustomEvent("light-switch", {
+      cancelable: true,
+    });
+
+    const handled = !window.dispatchEvent(request);
+
+    if (handled) return;
+
     const next = isDark ? "light" : "dark";
+
     const reduceMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
-    // Fallback: unsupported browsers or reduced motion -> instant switch.
     if (!document.startViewTransition || reduceMotion) {
       setTheme(next);
       return;
     }
 
-    // Read geometry BEFORE any await (currentTarget is cleared afterwards).
     const rect = e.currentTarget.getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
+
     const radius = Math.hypot(
       Math.max(x, window.innerWidth - x),
       Math.max(y, window.innerHeight - y)
@@ -47,8 +58,6 @@ export function ThemeToggle() {
     busy.current = true;
 
     const transition = document.startViewTransition(() => {
-      // flushSync makes React commit (and next-themes toggle the class)
-      // synchronously, so the "new" snapshot is captured with the new theme.
       flushSync(() => setTheme(next));
     });
 
@@ -71,7 +80,7 @@ export function ThemeToggle() {
 
       await transition.finished;
     } catch {
-      // Transition was skipped (e.g. tab hidden) - theme is still applied.
+      // Transition was skipped.
     } finally {
       busy.current = false;
     }

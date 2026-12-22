@@ -1,5 +1,6 @@
 "use client";
 
+import { useTrackView } from "@/lib/views";
 import {
   createContext,
   useCallback,
@@ -18,8 +19,7 @@ import {
   type Variants,
 } from "framer-motion";
 import { ChevronLeft } from "lucide-react";
-import Footer from "@/components/my-components/home/footer";
-import { Comments, CommentsToggle, } from "@/components/case-study/comments";
+import { Comments, CommentsToggle } from "@/components/case-study/comments";
 import type { CaseStudy, CaseStudyBlock } from "@/types/case-study";
 
 /* -------------------------------------------------------------------------- */
@@ -641,6 +641,8 @@ export function CaseStudyView({
 
   const resolvedSlug = slug ?? caseStudy.eyebrow?.split("/").pop() ?? "";
 
+  useTrackView(resolvedSlug);
+
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, {
     stiffness: 120,
@@ -739,10 +741,7 @@ export function CaseStudyView({
                   );
                 })}
               </ul>
-              <CommentsToggle
-                show={showComments}
-                onChange={setShowComments}
-              />
+              <CommentsToggle show={showComments} onChange={setShowComments} />
             </motion.nav>
           </aside>
 
@@ -856,16 +855,14 @@ export function CaseStudyView({
           ))}
 
           {/* Text-selection comments: margin card, bubbles, thread boxes */}
-           <Comments
+          <Comments
             slug={resolvedSlug}
             show={showComments}
             onShowChange={setShowComments}
           />
         </main>
 
-        <div className="w-full">
-          <Footer />
-        </div>
+        
       </div>
 
       <Lightbox item={lightbox} onClose={closeLightbox} />

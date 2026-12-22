@@ -1,321 +1,294 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import {
-  AnimatePresence,
-  animate,
-  motion,
-  useMotionValue,
-  useReducedMotion,
-  useTransform,
-} from "framer-motion";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { Caveat } from "next/font/google";
 import RocketLaunch from "./rocket-launch";
+import AnimationMenu, { type SceneId } from "./animation-menu";
+import BandStage from "./animations/band-stage";
+import GarageScene from "./animations/garage-scene";
+import OrbitScene from "./animations/orbit-scene";
+import DominoScene from "./animations/domino-scene";
+import DanceScene from "./animations/dance-scene";
+import JumpGame from "./animations/jump-game";
+import RunnerGame from "./animations/runner-game";
+import AmbientScene from "./animations/ambient-scene";
+import FishingStickman from "./animations/clock-fisher";
 
-const HOLD_MS = 5000;
-const MAX_SCALE = 4;
+const handwriting = Caveat({ subsets: ["latin"], weight: "500" });
+const menuFont = Caveat({ subsets: ["latin"], weight: "700" });
 
-const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+/* Edit these */
+const NAME = "David";
+const ROLE = "Software Engineer";
+const LOCATION = "Hungary";
+const TIMEZONE = "Europe/Budapest";
+const AVATAR_SRC = "/avatar.png"; // put your image in /public
+
+const KONAMI = [
+  "ArrowUp",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowLeft",
+  "ArrowRight",
+  "b",
+  "a",
+];
 
 /* -------------------------------------------------------------------------- */
-/*  Pop burst (shockwave + particles), drawn where the avatar was             */
+/*  Live clock (renders after mount to avoid hydration mismatch)              */
 /* -------------------------------------------------------------------------- */
 
-const PARTICLES = Array.from({ length: 18 }, (_, i) => {
-  const angle = (i / 18) * Math.PI * 2 + (i % 2 ? 0.15 : 0);
-  const dist = 110 + (i % 3) * 55;
-  return {
-    id: i,
-    x: Math.cos(angle) * dist,
-    y: Math.sin(angle) * dist,
-    size: 4 + (i % 3) * 2,
-    color: ["#3b82f6", "#a855f7", "#f97316", "#ffffff"][i % 4],
-  };
-});
+function useClock(timeZone: string) {
+  const [time, setTime] = useState<string | null>(null);
 
-function Burst({ x, y }: { x: number; y: number }) {
-  return createPortal(
-    <div className="pointer-events-none fixed inset-0 z-[110]">
-      <motion.div
-        className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(59,130,246,0.35),transparent_60%)]"
-        style={{ transformOrigin: `${x}px ${y}px` }}
-        initial={{ opacity: 0.9 }}
-        animate={{ opacity: 0 }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
-      />
+  useEffect(() => {
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+      timeZone,
+    });
+    const tick = () => {
+      const next = fmt.format(new Date()).toLowerCase();
+      setTime((p) => (p === next ? p : next));
+    };
+    tick();
+    const id = setInterval(tick, 1_000);
+    return () => clearInterval(id);
+  }, [timeZone]);
 
-      {[0, 0.08].map((delay) => (
-        <motion.span
-          key={delay}
-          className="absolute rounded-full border-2 border-blue-400"
-          style={{ left: x - 20, top: y - 20, width: 40, height: 40 }}
-          initial={{ scale: 0.4, opacity: 0.9 }}
-          animate={{ scale: 9, opacity: 0 }}
-          transition={{ duration: 0.8, delay, ease: "easeOut" }}
-        />
-      ))}
+  return time;
+}
 
-      {PARTICLES.map((p) => (
-        <motion.span
-          key={p.id}
-          className="absolute rounded-full"
-          style={{
-            left: x - p.size / 2,
-            top: y - p.size / 2,
-            width: p.size,
-            height: p.size,
-            background: p.color,
-          }}
-          initial={{ x: 0, y: 0, opacity: 1, scale: 1 }}
-          animate={{ x: p.x, y: p.y, opacity: 0, scale: 0.2 }}
-          transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
-        />
-      ))}
-    </div>,
-    document.body,
+/* -------------------------------------------------------------------------- */
+/*  Small decorations                                                         */
+/* -------------------------------------------------------------------------- */
+
+// Seasonal hat next to the greeting. Delete <SantaHat /> below to remove it.
+function SantaHat() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="absolute -right-2 -top-2.5 h-4 w-4 rotate-[14deg]"
+    >
+      <path d="M4 18 C5 9 10 4 19 5 C17 8 17 12 20 18 Z" fill="#dc2626" />
+      <rect x="3" y="16.5" width="18" height="4" rx="2" fill="#fafafa" />
+      <circle cx="20" cy="5" r="2.4" fill="#fafafa" />
+    </svg>
+  );
+}
+
+function HandArrow() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 28 26"
+      className="ml-3 h-6 w-7 text-zinc-700 dark:text-zinc-300"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M5 2 C4 10 9 16 15 22" />
+      <path d="M9 21.5 L15.5 22.5 L15 15.5" />
+    </svg>
   );
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Avatar + hold-to-launch                                                   */
+/*  Header                                                                    */
 /* -------------------------------------------------------------------------- */
+
+function ClockFisher({ time }: { time: string | null }) {
+  if (!time) return <span className="tabular-nums">{"\u00A0"}</span>;
+  const [hm, ap] = time.split(" ");
+  return (
+    <span className="tabular-nums" suppressHydrationWarning>
+      <span data-hm>{hm}</span>{" "}
+      <span className="relative inline-block">
+        {ap}
+        <FishingStickman ap={ap} timeZone={TIMEZONE} />
+      </span>
+    </span>
+  );
+}
 
 export default function ProfileAndControl() {
   const reduce = useReducedMotion();
+  const time = useClock(TIMEZONE);
 
-  const [showHint, setShowHint] = useState(false);
-  const [hintKey, setHintKey] = useState(0);
-  const [holding, setHolding] = useState(false);
-  const [launching, setLaunching] = useState(false);
-  const [burst, setBurst] = useState<{ x: number; y: number; id: number } | null>(
-    null,
-  );
+  const [scene, setScene] = useState<SceneId | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [danceMsg, setDanceMsg] = useState("let’s dance!");
 
-  // 0 → 1 over HOLD_MS. Everything below is derived from this one value.
-  const progress = useMotionValue(0);
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-  const opacity = useMotionValue(1);
+  // Ref, so event listeners always see the latest value and a repeated
+  // call in the same tick can never slip through.
+  const sceneRef = useRef<SceneId | null>(null);
+  const konami = useRef(0);
 
-  const scale = useTransform(
-    progress,
-    (p) => 1 + (MAX_SCALE - 1) * clamp01(p) ** 2,
-  );
-  const glow = useTransform(progress, (p) => {
-    const a = clamp01(p);
-    return `0 0 ${a * 36}px ${a * 6}px rgba(59,130,246,${a * 0.75})`;
-  });
-  const ringLength = useTransform(progress, (p) => clamp01(p));
-  const ringOpacity = useTransform(progress, [0, 0.03], [0, 1]);
-  const ringColor = useTransform(
-    progress,
-    [0, 0.7, 1],
-    ["#3b82f6", "#a855f7", "#f97316"],
-  );
-
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const holdAnim = useRef<{ stop: () => void } | null>(null);
-  const holdingRef = useRef(false);
-
-  // The avatar trembles harder the longer you hold.
-  useEffect(() => {
-    if (reduce) return;
-    return progress.on("change", (p) => {
-      const a = clamp01(p);
-      const amp = a * a * a * 3.5;
-      x.set(amp ? (Math.random() - 0.5) * 2 * amp : 0);
-      y.set(amp ? (Math.random() - 0.5) * 2 * amp : 0);
-    });
-  }, [progress, x, y, reduce]);
-
-  useEffect(
-    () => () => {
-      if (hintTimer.current) clearTimeout(hintTimer.current);
-      if (burstTimer.current) clearTimeout(burstTimer.current);
-      holdAnim.current?.stop();
+  const start = useCallback(
+    (id: SceneId) => {
+      if (sceneRef.current) return; // one animation at a time
+      if (id === "rocket" && reduce) return;
+      sceneRef.current = id;
+      setMenuOpen(false);
+      setScene(id);
     },
-    [],
+    [reduce],
   );
 
-  // New key every time, so the hint animation replays from the start.
-  const showHintNow = () => {
-    if (hintTimer.current) clearTimeout(hintTimer.current);
-    setHintKey((k) => k + 1);
-    setShowHint(true);
-    hintTimer.current = setTimeout(() => setShowHint(false), 3500);
-  };
+  // Switch straight from one scene to another (jump game → dance).
+  const swap = useCallback((id: SceneId) => {
+    sceneRef.current = id;
+    setScene(id);
+  }, []);
 
-  const pop = async () => {
-    if (!holdingRef.current) return;
-    holdingRef.current = false;
-    setHolding(false);
+  const end = useCallback(() => {
+    sceneRef.current = null;
+    setScene(null);
+  }, []);
 
-    const rect = wrapRef.current?.getBoundingClientRect();
-    if (rect) {
-      setBurst({
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
-        id: Date.now(),
-      });
-      if (burstTimer.current) clearTimeout(burstTimer.current);
-      burstTimer.current = setTimeout(() => setBurst(null), 1000);
-    }
-    navigator.vibrate?.(40);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
 
-    await animate(opacity, 0, { duration: 0.12 });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+      )
+        return;
 
-    progress.set(0);
-    x.set(0);
-    y.set(0);
-    opacity.set(1);
+      // Konami code: ↑ ↑ ↓ ↓ ← → ← → B A  →  dance party
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === KONAMI[konami.current]) {
+        konami.current++;
+        if (konami.current === KONAMI.length) {
+          konami.current = 0;
+          setDanceMsg("konami!");
+          start("dance");
+        }
+      } else {
+        konami.current = key === KONAMI[0] ? 1 : 0;
+      }
 
-    // Reduced motion: no rocket, just bring the hint back.
-    if (reduce) showHintNow();
-    else setLaunching(true);
-  };
+      // "r" launches the rocket
+      if (e.key.toLowerCase() === "r" && !e.repeat) start("rocket");
+    };
 
-  const startHold = () => {
-    if (holdingRef.current || launching) return;
-    holdingRef.current = true;
-
-    if (hintTimer.current) clearTimeout(hintTimer.current);
-    setShowHint(false);
-    setHolding(true);
-
-    holdAnim.current?.stop();
-    holdAnim.current = animate(progress, 1, {
-      duration: HOLD_MS / 1000,
-      ease: "linear",
-      onComplete: pop,
-    });
-  };
-
-  // Released early: shrink back, calm down, show the hint.
-  const cancelHold = () => {
-    if (!holdingRef.current) return;
-    holdingRef.current = false;
-    holdAnim.current?.stop();
-    setHolding(false);
-    holdAnim.current = animate(progress, 0, { duration: 0.3, ease: "easeOut" });
-    x.set(0);
-    y.set(0);
-    showHintNow();
-  };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [start]);
 
   return (
     <>
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
+      {/* The cars leave whenever an animation runs, and come back after */}
+      <GarageScene away={scene !== null} />
+      <AmbientScene away={scene !== null} />
+
+      <motion.header
+        initial={reduce ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, delay: 0.1, ease: "easeOut" }}
-        className="mt-4 flex w-full items-center justify-between"
+        className="relative z-30 mt-4 flex w-full items-center justify-between gap-4 pt-10 select-none"
       >
-        {/* Left side: avatar + hint */}
-        <div className="flex min-w-0 items-center gap-3">
-          <motion.div
-            whileHover={{ scale: 1.06 }}
-            className={`relative shrink-0 ${holding ? "z-50" : "z-10"}`}
-          >
-            <motion.div
-              ref={wrapRef}
-              style={{ scale, x, y, opacity, transformOrigin: "left center" }}
-              className="relative"
+        {/* Left: text stays in the box */}
+        <div className="flex min-w-0 items-center">
+          {/* Avatar + hint + menu: outside the box on sm and up (inline on mobile) */}
+          <div className="relative mr-3 shrink-0 sm:absolute sm:-left-12 ">
+            {/* Handwritten hint (hidden on touch devices, which have no "r" key) */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-3 bottom-full mb-0.5 hidden w-max select-none flex-col items-start [@media(hover:hover)]:flex"
             >
-              {/* Glow that builds up while holding */}
-              <motion.span
-                aria-hidden="true"
-                style={{ boxShadow: glow }}
-                className="pointer-events-none absolute inset-0 rounded-xl"
+              <span
+                className={`${handwriting.className} -rotate-3 text-[15px] leading-none text-zinc-500 dark:text-zinc-300`}
+              >
+                press for more
+              </span>
+              <HandArrow />
+            </div>
+
+            <button
+              type="button"
+              data-anim-trigger
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label="Choose an animation (or press R for the rocket)"
+              className="block cursor-pointer overflow-hidden rounded-full outline-none ring-1 ring-zinc-300 transition-transform duration-200 hover:scale-105 focus-visible:ring-2 focus-visible:ring-blue-500 active:scale-95 dark:ring-zinc-800"
+            >
+              <div
+                role="img"
+                aria-label="My avatar"
+                className="w-10 h-10 bg-black dark:bg-zinc-300"
+                style={{
+                  maskImage: "url('/stickman-avatar.svg')",
+                  WebkitMaskImage: "url('/stickman-avatar.svg')",
+                  maskRepeat: "no-repeat",
+                  WebkitMaskRepeat: "no-repeat",
+                  maskPosition: "center",
+                  WebkitMaskPosition: "center",
+                  maskSize: "contain",
+                  WebkitMaskSize: "contain",
+                }}
               />
+            </button>
 
-              {/* Progress ring that draws itself around the avatar */}
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 52 52"
-                className="pointer-events-none absolute -inset-1.5 h-[52px] w-[52px] overflow-visible"
-              >
-                <motion.rect
-                  x={1}
-                  y={1}
-                  width={50}
-                  height={50}
-                  rx={14}
-                  fill="none"
-                  strokeWidth={2.5}
-                  strokeLinecap="round"
-                  style={{
-                    pathLength: ringLength,
-                    opacity: ringOpacity,
-                    stroke: ringColor,
-                  }}
-                />
-              </svg>
+            <AnimationMenu
+              open={menuOpen}
+              onClose={closeMenu}
+              onPick={start}
+              fontClass={menuFont.className}
+            />
+          </div>
 
-              <button
-                type="button"
-                aria-label="Hold for 5 seconds for a surprise"
-                onPointerDown={(e) => {
-                  if (e.button !== 0) return;
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    /* not critical */
-                  }
-                  startHold();
-                }}
-                onPointerUp={cancelHold}
-                onPointerCancel={cancelHold}
-                onContextMenu={(e) => e.preventDefault()}
-                onKeyDown={(e) => {
-                  if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
-                    e.preventDefault();
-                    startHold();
-                  }
-                }}
-                onKeyUp={(e) => {
-                  if (e.key === "Enter" || e.key === " ") cancelHold();
-                }}
-                className="relative block cursor-pointer touch-none select-none overflow-hidden rounded-xl border-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                <img
-                  src="/profile.png"
-                  alt="Profile"
-                  draggable={false}
-                  className="pointer-events-none h-10 w-10 rounded-xl border border-zinc-300 object-cover dark:border-zinc-800"
-                />
-              </button>
-            </motion.div>
-          </motion.div>
-
-          <AnimatePresence mode="wait">
-            {showHint && (
-              <motion.div
-                key={hintKey}
-                initial={{ opacity: 0, x: -8, scale: 0.95 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -8, scale: 0.95 }}
-                transition={{ duration: 0.2, ease: "easeInOut" }}
-                className="select-none text-xs leading-snug text-zinc-500 sm:text-sm dark:text-zinc-400"
-              >
-                Hold for 5s for a surprise
-              </motion.div>
-            )}
-          </AnimatePresence>
+          <div className="min-w-0">
+            <h1 className="relative inline-block text-sm font-medium leading-5 text-zinc-900 dark:text-zinc-50">
+              Hey, I&apos;m {NAME}
+              <SantaHat />
+            </h1>
+            <p className="truncate text-sm leading-5 text-zinc-500 dark:text-zinc-400">
+              {ROLE}
+            </p>
+          </div>
         </div>
 
-        {/* Right side: theme toggle */}
-        <div className="shrink-0">
-          <ThemeToggle />
+        {/* Right: location | time, aligned with the role line */}
+        <div className={`${handwriting.className} flex shrink-0 items-center gap-2.5 self-end text-md leading-5 text-zinc-500 dark:text-zinc-400`}>
+          
+          <span className="hidden sm:inline">{LOCATION}</span>
+          <span
+            aria-hidden="true"
+            className="hidden h-3.5 w-px bg-zinc-300 sm:block dark:bg-zinc-700"
+          />
+          <ClockFisher time={time} />
         </div>
-      </motion.div>
+      </motion.header>
 
-      {burst && <Burst key={burst.id} x={burst.x} y={burst.y} />}
-
-      {/* Rocket launches from the footer's top border */}
-      {launching && <RocketLaunch onDone={() => setLaunching(false)} />}
+      {/* Scenes */}
+      {scene === "rocket" && <RocketLaunch onDone={end} />}
+      {scene === "band" && <BandStage onDone={end} />}
+      {scene === "orbit" && <OrbitScene onDone={end} />}
+      {scene === "domino" && <DominoScene onDone={end} />}
+      {scene === "runner" && <RunnerGame onDone={end} />}
+      {scene === "jump" && (
+        <JumpGame
+          onDone={end}
+          onWin={() => {
+            setDanceMsg("you made it!");
+            swap("dance");
+          }}
+        />
+      )}
+      {scene === "dance" && <DanceScene message={danceMsg} onDone={end} />}
     </>
   );
 }

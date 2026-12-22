@@ -1,8 +1,5 @@
 import type { Project } from "../../types/project";
-
-import orbit from "./project/orbit.json";
-import pulse from "./project/pulse.json";
-import project1 from "./project/project-1.json"
+import sheetCraft from "./project/sheetCraft.json"
 
 export type ProjectEntry = Project & { slug: string; href: string };
 
@@ -11,9 +8,7 @@ export type ProjectEntry = Project & { slug: string; href: string };
  * Project once here. The order of this array is the order on the home page.
  */
 const raw: [slug: string, data: unknown][] = [
-  ["orbit", orbit],
-  ["pulse", pulse],
-  ["project1", project1],
+  ["sheetCraft", sheetCraft],
   // add new projects here: ["my-slug", myJson],
 ];
 

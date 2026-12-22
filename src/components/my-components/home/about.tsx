@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { Caveat } from "next/font/google";
 import {
   AnimatePresence,
   motion,
@@ -10,15 +11,13 @@ import {
   type Variants,
 } from "framer-motion";
 
+// Handwriting font for the interactive words. Weight 700 gives it body.
+const handwriting = Caveat({ subsets: ["latin"], weight: [ "700"] });
+
 const EASE = [0.22, 1, 0.36, 1] as const;
 
 // Hoisted so they are not re-created on every render.
 const SPRING = { damping: 30, stiffness: 300, mass: 0.2 } as const;
-
-const MARKER_STYLE: React.CSSProperties = {
-  backgroundImage:
-    "linear-gradient(rgba(56,189,248,0.45), rgba(56,189,248,0.45))",
-};
 
 const hoverItems = {
   cpp: {
@@ -42,18 +41,11 @@ const hoverItems = {
       "https://sociable.co/wp-content/uploads/2012/08/mars-curiosity-animated-gif.gif",
     alt: "Earth from space",
   },
-  // New: used in the "yap more" section. Replace these placeholder images.
   fullstack: {
     title: "Full-stack",
     image:
-      "https://www.codeable.io/wp-content-new/uploads/2025/08/node_js_vs_react_js_featured-scaled.png",
+      "https://media.tenor.com/GfSX-u7VGM4AAAAM/coding.gif",
     alt: "Full-stack web development",
-  },
-  bigger: {
-    title: "Something bigger",
-    image:
-      "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=600&q=80",
-    alt: "Something bigger",
   },
   realworld: {
     title: "The real world",
@@ -92,8 +84,18 @@ type HoverWordProps = {
   onDeactivate: () => void;
 };
 
-// Marker-style highlight: a thick underline that fills the whole word on hover.
-// Memoized: with stable handlers, hovering no longer re-renders every word.
+// Build the underline in any colour. Use %23 instead of # in the hex code.
+const underline = (hex: string) =>
+  `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 6' preserveAspectRatio='none'%3E%3Cpath d='M1 3.6 Q9 1 18 3.3 T38 3 T58 3.5 T78 2.8 T99 3.3' fill='none' stroke='${hex}' stroke-width='1.7' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E")`;
+
+// Change these two colours to whatever you like.
+const UNDERLINE_STYLE = {
+  "--ul-light": underline("%23000000"), // light mode: black
+  "--ul-dark": underline("%23e4e4e7"), // dark mode: zinc-200
+} as React.CSSProperties;
+
+// Handwritten word: bold Caveat, slightly larger to match the body text,
+// shifts to sky blue on hover. Memoized so hovering doesn't re-render every word.
 const HoverWord = memo(function HoverWord({
   id,
   children,
@@ -103,9 +105,9 @@ const HoverWord = memo(function HoverWord({
 }: HoverWordProps) {
   return (
     <span
-      data-cursor-merge
-      style={MARKER_STYLE}
-      className="cursor-pointer select-none rounded-sm bg-[length:100%_0.45em] bg-bottom bg-no-repeat px-0.5 font-semibold text-zinc-700 transition-[background-size,color] duration-300 ease-out box-decoration-clone hover:bg-[length:100%_100%] hover:text-zinc-900 dark:text-zinc-200 dark:hover:text-white"
+      data-cursor-hover
+      style={UNDERLINE_STYLE}
+      className={`${handwriting.className} cursor-pointer [background-image:var(--ul-light)] dark:[background-image:var(--ul-dark)] bg-[length:0%_6px] bg-left-bottom bg-no-repeat pb-[3px] text-[1.2em] font-bold leading-none text-black transition-[background-size,color] duration-300 ease-out box-decoration-clone hover:bg-[length:100%_6px] dark:text-zinc-200`}
       onPointerEnter={(e) => {
         if (e.pointerType === "mouse") onActivate(id, e);
       }}
@@ -169,41 +171,36 @@ export default function AboutMe() {
   // Warm the cache for the first hover images, only on devices that can hover,
   // and only once the browser is idle.
   useEffect(() => {
-  if (!window.matchMedia("(hover: hover)").matches) return;
+    if (!window.matchMedia("(hover: hover)").matches) return;
 
-  const run = () => {
-    PRELOAD.forEach((k) => {
-      const img = new Image();
-      img.decoding = "async";
-      img.src = hoverItems[k].image;
-    });
-  };
+    const run = () => {
+      PRELOAD.forEach((k) => {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = hoverItems[k].image;
+      });
+    };
 
-  if (typeof window.requestIdleCallback === "function") {
-    const id = window.requestIdleCallback(run);
-    return () => window.cancelIdleCallback(id);
-  }
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(run);
+      return () => window.cancelIdleCallback(id);
+    }
 
-  // Fallback for browsers without requestIdleCallback (e.g. older Safari)
-  const id = window.setTimeout(run, 1500);
-  return () => window.clearTimeout(id);
-}, []);
+    // Fallback for browsers without requestIdleCallback (e.g. older Safari)
+    const id = window.setTimeout(run, 1500);
+    return () => window.clearTimeout(id);
+  }, []);
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, delay: 0.2, ease: "easeOut" }}
-      className="relative mt-2 text-zinc-500 dark:text-zinc-400"
+      className="relative mt-2 text-zinc-600 dark:text-zinc-400"
       onPointerLeave={bind.onDeactivate}
     >
-      <p className="text-sm leading-relaxed">
-        Hey there, I’m <span className="text-black dark:text-white">David</span>
-        !
-      </p>
-      <p className="mt-2 text-sm leading-relaxed">
-        I'm a developer driven by curiosity and a desire to understand how
-        things work. From{" "}
+      <p className="mt-1 text-[13px] leading-relaxed">
+        I&apos;m a developer driven by curiosity. From{" "}
         <HoverWord id="cpp" {...bind}>
           C++ programming
         </HoverWord>{" "}
@@ -214,17 +211,12 @@ export default function AboutMe() {
         , I enjoy turning complex ideas into something tangible.
       </p>
 
-      <p className="mt-2 text-sm leading-relaxed">
-        I'm currently building my fundamentals, experimenting with new concepts,
-        and exploring{" "}
+      <p className="mt-2 text-[13px] leading-relaxed">
+        Right now I&apos;m building my fundamentals and exploring{" "}
         <HoverWord id="simulations" {...bind}>
           simulations & embedded systems
         </HoverWord>
-        .
-      </p>
-
-      <p className="mt-2 text-sm leading-relaxed">
-        My long-term ambition is to contribute to something bigger, from
+        , with the long-term goal of contributing to something bigger, from
         engineering systems to{" "}
         <HoverWord id="space" {...bind}>
           space exploration
@@ -255,24 +247,14 @@ export default function AboutMe() {
             >
               <motion.p
                 variants={itemVariants}
-                className="text-sm leading-relaxed"
+                className="text-[13px] leading-relaxed"
               >
-                Alongside all of that, I also do{" "}
+                I also do{" "}
                 <HoverWord id="fullstack" {...bind}>
                   full-stack
                 </HoverWord>{" "}
-                development. Web apps are where I started, and I still genuinely
-                enjoy them: going from an empty folder to something people can
-                open and use never gets old.
-              </motion.p>
-
-              <motion.p
-                variants={itemVariants}
-                className="text-sm leading-relaxed"
-              >
-                But I've always wanted{" "}
-                  something bigger
-                , something beyond the screen, where code touches{" "}
+                development, and going from an empty folder to something people
+                can use never gets old. But I want code that touches{" "}
                 <HoverWord id="realworld" {...bind}>
                   the real world
                 </HoverWord>
@@ -281,34 +263,14 @@ export default function AboutMe() {
 
               <motion.p
                 variants={itemVariants}
-                className="text-sm leading-relaxed"
+                className="text-[13px] leading-relaxed"
               >
-                So the plan is simple: I’ll keep building{" "}
-                  web projects
-                while shifting my main focus toward{" "}
-                  C++
-                ,{" "}
-                <HoverWord id="simulations" {...bind}>
-                  simulations
-                </HoverWord>
-                , and{" "}
+                So the plan is to keep building web projects while shifting my
+                focus to C++,{" "}
                 <HoverWord id="embedded" {...bind}>
                   embedded programming
                 </HoverWord>
-                .
-              </motion.p>
-
-              <motion.p
-                variants={itemVariants}
-                className="text-sm leading-relaxed"
-              >
-                What is the future? Master{" "}
-                  C++
-                , tackle{" "}
-                <HoverWord id="realworld" {...bind}>
-                  real-world engineering challenges
-                </HoverWord>
-                , and eventually combine it with{" "}
+                , and eventually combining it with{" "}
                 <HoverWord id="python" {...bind}>
                   Python
                 </HoverWord>{" "}
@@ -328,7 +290,7 @@ export default function AboutMe() {
         onClick={toggle}
         aria-expanded={open}
         aria-controls="about-more"
-        className="mt-3 cursor-pointer text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-700 focus:outline-none dark:hover:text-zinc-300"
+        className={` ${handwriting.className} mt-3  select-none cursor-pointer text-sm font-medium text-zinc-500 transition-colors hover:text-zinc-700 focus:outline-none dark:hover:text-zinc-300`}
       >
         {open ? "yap less ⤴" : "yap more ⤵"}
       </button>

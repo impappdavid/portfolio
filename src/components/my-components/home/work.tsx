@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { useState } from "react";
 import Link from "next/link";
+import { Caveat } from "next/font/google";
 import {
   motion,
   useMotionValue,
@@ -9,8 +11,16 @@ import {
   type MotionValue,
 } from "framer-motion";
 import { projects, getPreview } from "@/app/data/project";
+import { useReportWide } from "@/lib/wide-content";
+
+// Handwriting font for the section label and the toggle button.
+const handwriting = Caveat({ subsets: ["latin"], weight: ["500", "700"] });
 
 const COLLAPSED_COUNT = 6;
+
+// Put any image in /public, e.g. public/soon.jpg
+// Tip: keep it around 1200px wide and under ~200 KB for a smooth hover.
+const SOON_IMAGE = "/soon.jpg";
 
 const resizeTransition = {
   duration: 0.55,
@@ -19,6 +29,45 @@ const resizeTransition = {
 
 const isGif = (src: string) => /\.gif($|\?)/i.test(src);
 const isExternal = (href: string) => /^https?:\/\//i.test(href);
+
+/* -------------------------------------------------------------------------- */
+/*  Image cache (load + decode once)                                          */
+/* -------------------------------------------------------------------------- */
+
+const imageCache = new Map<string, Promise<HTMLImageElement>>();
+
+function loadImage(src: string) {
+  let p = imageCache.get(src);
+  if (!p) {
+    p = new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        (img.decode ? img.decode().catch(() => {}) : Promise.resolve()).then(
+          () => resolve(img),
+        );
+      };
+      img.onerror = () => {
+        imageCache.delete(src);
+        reject(new Error("image failed to load"));
+      };
+      img.src = src;
+    });
+    imageCache.set(src, p);
+  }
+  return p;
+}
+
+const whenIdle = (fn: () => void) => {
+  const w = window as Window & {
+    requestIdleCallback?: (
+      cb: () => void,
+      opts?: { timeout: number },
+    ) => number;
+  };
+  if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: 2000 });
+  else setTimeout(fn, 200);
+};
 
 /* -------------------------------------------------------------------------- */
 /*  Liquid shader                                                             */
@@ -85,186 +134,257 @@ void main() {
 }
 `;
 
-function LiquidCanvas({
-  src,
-  mx,
-  my,
-  sx,
-  sy,
-  strength,
-}: {
-  src: string;
+/* -------------------------------------------------------------------------- */
+/*  Shared liquid renderer                                                    */
+/*  One WebGL context for the whole page. It is created while the browser is  */
+/*  idle, and on hover the canvas is simply moved into the hovered card.      */
+/* -------------------------------------------------------------------------- */
+
+type Driver = {
   mx: MotionValue<number>;
   my: MotionValue<number>;
   sx: MotionValue<number>;
   sy: MotionValue<number>;
   strength: MotionValue<number>;
-}) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [ready, setReady] = useState(false);
+};
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+type Tex = { tex: WebGLTexture; aspect: number };
 
-    const gl = canvas.getContext("webgl", { antialias: false, alpha: false });
-    if (!gl) {
+const liquid = (() => {
+  let canvas: HTMLCanvasElement | null = null;
+  let gl: WebGLRenderingContext | null = null;
+  let program: WebGLProgram | null = null;
+  let U: Record<string, WebGLUniformLocation | null> = {};
+  const textures = new Map<string, Tex>();
+  const failed = new Set<string>();
+
+  let wanted: { host: HTMLElement; src: string } | null = null;
+  let raf = 0;
+  let ro: ResizeObserver | null = null;
+
+  const teardown = () => {
+    cancelAnimationFrame(raf);
+    ro?.disconnect();
+    ro = null;
+    canvas?.remove();
+    canvas = null;
+    gl = null;
+    program = null;
+    textures.clear();
+  };
+
+  const init = (): boolean => {
+    if (gl && !gl.isContextLost()) return true;
+    teardown();
+
+    const c = document.createElement("canvas");
+    Object.assign(c.style, {
+      position: "absolute",
+      inset: "0",
+      width: "100%",
+      height: "100%",
+      opacity: "0",
+      transition: "opacity 150ms",
+      pointerEvents: "none",
+    });
+
+    const ctx = c.getContext("webgl", { antialias: false, alpha: false });
+    if (!ctx || ctx.isContextLost()) {
       console.warn("[liquid] WebGL not available");
-      return;
+      return false;
     }
-
-    let raf = 0;
-    let disposed = false;
-    let ro: ResizeObserver | undefined;
 
     const compile = (type: number, source: string) => {
-      const shader = gl.createShader(type);
-      if (!shader) return null;
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        console.error("[liquid] shader error:", gl.getShaderInfoLog(shader));
+      const s = ctx.createShader(type);
+      if (!s) return null;
+      ctx.shaderSource(s, source);
+      ctx.compileShader(s);
+      if (!ctx.getShaderParameter(s, ctx.COMPILE_STATUS)) {
+        console.error("[liquid] shader error:", ctx.getShaderInfoLog(s));
         return null;
       }
-      return shader;
+      return s;
     };
 
-    const vs = compile(gl.VERTEX_SHADER, VERT);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAG);
-    if (!vs || !fs) return;
+    const vs = compile(ctx.VERTEX_SHADER, VERT);
+    const fs = compile(ctx.FRAGMENT_SHADER, FRAG);
+    if (!vs || !fs) return false;
 
-    const program = gl.createProgram()!;
-    gl.attachShader(program, vs);
-    gl.attachShader(program, fs);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      console.error("[liquid] link error:", gl.getProgramInfoLog(program));
-      return;
+    const prog = ctx.createProgram()!;
+    ctx.attachShader(prog, vs);
+    ctx.attachShader(prog, fs);
+    ctx.linkProgram(prog);
+    if (!ctx.getProgramParameter(prog, ctx.LINK_STATUS)) {
+      console.error("[liquid] link error:", ctx.getProgramInfoLog(prog));
+      return false;
     }
-    gl.useProgram(program);
+    ctx.useProgram(prog);
 
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
+    const buffer = ctx.createBuffer();
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, buffer);
+    ctx.bufferData(
+      ctx.ARRAY_BUFFER,
       new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
-      gl.STATIC_DRAW
+      ctx.STATIC_DRAW,
     );
-    const aPos = gl.getAttribLocation(program, "aPos");
-    gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    const aPos = ctx.getAttribLocation(prog, "aPos");
+    ctx.enableVertexAttribArray(aPos);
+    ctx.vertexAttribPointer(aPos, 2, ctx.FLOAT, false, 0, 0);
 
-    const u = (name: string) => gl.getUniformLocation(program, name);
-    const uMouse = u("uMouse");
-    const uVel = u("uVel");
-    const uCover = u("uCover");
-    const uAspect = u("uAspect");
-    const uTime = u("uTime");
-    const uStrength = u("uStrength");
+    U = {};
+    for (const n of [
+      "uTex",
+      "uMouse",
+      "uVel",
+      "uCover",
+      "uAspect",
+      "uTime",
+      "uStrength",
+    ]) {
+      U[n] = ctx.getUniformLocation(prog, n);
+    }
+    ctx.uniform1i(U.uTex, 0);
 
-    let imgAspect = 1;
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = canvas.clientWidth;
-      const h = canvas.clientHeight;
-      if (!w || !h) return;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      gl.viewport(0, 0, canvas.width, canvas.height);
+    c.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      teardown();
+    });
 
-      const canvasAspect = w / h;
-      gl.uniform1f(uAspect, canvasAspect);
-      // Same math as CSS object-fit: cover.
-      if (canvasAspect > imgAspect) {
-        gl.uniform2f(uCover, 1, imgAspect / canvasAspect);
-      } else {
-        gl.uniform2f(uCover, canvasAspect / imgAspect, 1);
-      }
-    };
+    canvas = c;
+    gl = ctx;
+    program = prog;
+    return true;
+  };
 
-    const img = new Image();
-    img.crossOrigin = "anonymous";
+  const ensureTexture = (src: string, img: HTMLImageElement): Tex | null => {
+    const cached = textures.get(src);
+    if (cached) return cached;
+    if (failed.has(src)) return null;
+    if (!init() || !gl) return null;
 
-    img.onerror = () =>
-      console.warn("[liquid] image failed to load (CORS or bad URL):", src);
+    try {
+      const tex = gl.createTexture()!;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      // Throws a SecurityError if the image is not CORS-enabled.
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      const entry = { tex, aspect: img.naturalWidth / img.naturalHeight };
+      textures.set(src, entry);
+      return entry;
+    } catch (err) {
+      console.warn("[liquid] texture upload failed:", err);
+      failed.add(src);
+      return null; // plain <img> stays visible
+    }
+  };
 
-    img.onload = () => {
-      if (disposed) return;
+  const stop = () => {
+    cancelAnimationFrame(raf);
+    ro?.disconnect();
+    ro = null;
+    if (canvas) {
+      canvas.style.opacity = "0";
+      canvas.remove();
+    }
+  };
 
-      try {
-        imgAspect = img.naturalWidth / img.naturalHeight;
+  return {
+    /** Create context + shader + texture ahead of time (call when idle). */
+    warm(src: string, img: HTMLImageElement) {
+      ensureTexture(src, img);
+    },
 
-        const texture = gl.createTexture();
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, texture);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        // Throws a SecurityError if the image is not CORS-enabled.
-        gl.texImage2D(
-          gl.TEXTURE_2D,
-          0,
-          gl.RGBA,
-          gl.RGBA,
-          gl.UNSIGNED_BYTE,
-          img
+    attach(host: HTMLElement, src: string, d: Driver) {
+      stop();
+      wanted = { host, src };
+
+      loadImage(src)
+        .then((img) => {
+          if (!wanted || wanted.host !== host || wanted.src !== src) return;
+          const entry = ensureTexture(src, img);
+          if (!entry || !gl || !canvas || !program) return;
+
+          const g = gl;
+          const c = canvas;
+
+          host.appendChild(c);
+          c.style.opacity = "0";
+          g.useProgram(program);
+          g.activeTexture(g.TEXTURE0);
+          g.bindTexture(g.TEXTURE_2D, entry.tex);
+
+          const resize = () => {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const w = c.clientWidth;
+            const h = c.clientHeight;
+            if (!w || !h) return;
+            c.width = Math.round(w * dpr);
+            c.height = Math.round(h * dpr);
+            g.viewport(0, 0, c.width, c.height);
+
+            const ca = w / h;
+            g.uniform1f(U.uAspect, ca);
+            // Same math as CSS object-fit: cover.
+            if (ca > entry.aspect) {
+              g.uniform2f(U.uCover, 1, entry.aspect / ca);
+            } else {
+              g.uniform2f(U.uCover, ca / entry.aspect, 1);
+            }
+          };
+
+          resize();
+          ro = new ResizeObserver(resize);
+          ro.observe(c);
+
+          const start = performance.now();
+          let first = true;
+          const frame = () => {
+            const x = d.sx.get();
+            const y = d.sy.get();
+            g.uniform2f(U.uMouse, x, y);
+            g.uniform2f(U.uVel, d.mx.get() - x, d.my.get() - y);
+            g.uniform1f(
+              U.uStrength,
+              Math.min(Math.max(d.strength.get(), 0), 1),
+            );
+            g.uniform1f(U.uTime, (performance.now() - start) / 1000);
+            g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+
+            if (first) {
+              first = false;
+              c.style.opacity = "1"; // only show once a frame exists
+            }
+            raf = requestAnimationFrame(frame);
+          };
+          frame();
+        })
+        .catch(() =>
+          console.warn("[liquid] image failed to load (CORS or bad URL):", src),
         );
-        gl.uniform1i(u("uTex"), 0);
-      } catch (err) {
-        console.warn("[liquid] texture upload failed:", err);
-        return; // canvas stays hidden, plain <img> remains visible
-      }
+    },
 
-      resize();
-      ro = new ResizeObserver(resize);
-      ro.observe(canvas);
+    /** Stop drawing. If a host is given, only stops when it is the active one. */
+    detach(host?: HTMLElement | null) {
+      if (host && wanted && wanted.host !== host) return;
+      wanted = null;
+      stop();
+    },
+  };
+})();
 
-      const start = performance.now();
-      let first = true;
-      const frame = () => {
-        if (disposed) return;
-
-        const x = sx.get();
-        const y = sy.get();
-        gl.uniform2f(uMouse, x, y);
-        gl.uniform2f(uVel, mx.get() - x, my.get() - y);
-        gl.uniform1f(uStrength, Math.min(Math.max(strength.get(), 0), 1));
-        gl.uniform1f(uTime, (performance.now() - start) / 1000);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
-        if (first) {
-          first = false;
-          setReady(true); // only show the canvas once a frame exists
-        }
-        raf = requestAnimationFrame(frame);
-      };
-      frame();
-    };
-    img.src = src;
-
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(raf);
-      ro?.disconnect();
-    };
-  }, [src, mx, my, sx, sy, strength]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className={`absolute inset-0 h-full w-full transition-opacity duration-150 ${
-        ready ? "opacity-100" : "opacity-0"
-      }`}
-    />
-  );
-}
+/* -------------------------------------------------------------------------- */
+/*  Liquid image                                                              */
+/* -------------------------------------------------------------------------- */
 
 function LiquidImage({ src, alt }: { src: string; alt: string }) {
-  const [active, setActive] = useState(false);
+  const hostRef = useRef<HTMLDivElement>(null);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined
+    undefined,
   );
 
   const mx = useMotionValue(0.5);
@@ -273,7 +393,34 @@ function LiquidImage({ src, alt }: { src: string; alt: string }) {
   const sy = useSpring(my, { stiffness: 110, damping: 18, mass: 0.6 });
   const strength = useSpring(0, { stiffness: 90, damping: 20 });
 
-  useEffect(() => () => clearTimeout(leaveTimer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(leaveTimer.current);
+      liquid.detach(hostRef.current);
+    },
+    [],
+  );
+
+  // Pre-create the GL context, shader and texture while the browser is idle,
+  // so hovering doesn't have to do any of that work.
+  useEffect(() => {
+    if (!window.matchMedia("(hover: hover)").matches) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+    let cancelled = false;
+    loadImage(src)
+      .then((img) => {
+        if (cancelled) return;
+        whenIdle(() => {
+          if (!cancelled) liquid.warm(src, img);
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
 
   const updatePointer = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -287,41 +434,40 @@ function LiquidImage({ src, alt }: { src: string; alt: string }) {
 
   return (
     <div
-      className="relative h-full w-full"
+      ref={hostRef}
+      className="relative h-full w-full select-none"
+      onDragStart={(e) => e.preventDefault()}
       onPointerEnter={(e) => {
-        if (!canHover(e)) return;
-        clearTimeout(leaveTimer.current);
-        updatePointer(e);
-        sx.jump(mx.get());
-        sy.jump(my.get());
-        setActive(true);
-        strength.set(1);
+        /* unchanged */
       }}
       onPointerMove={(e) => {
-        if (active) updatePointer(e);
+        /* unchanged */
       }}
       onPointerLeave={() => {
-        strength.set(0);
-        // Unmount the GL context once the fade-out has finished.
-        leaveTimer.current = setTimeout(() => setActive(false), 700);
+        /* unchanged */
       }}
     >
       <img
         src={src}
         alt={alt}
         draggable={false}
-        className="h-full w-full object-cover"
+        className="h-full w-full select-none object-cover [-webkit-user-drag:none]"
       />
-      {active && (
-        <LiquidCanvas
-          src={src}
-          mx={mx}
-          my={my}
-          sx={sx}
-          sy={sy}
-          strength={strength}
-        />
-      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  "Coming soon" placeholder                                                 */
+/* -------------------------------------------------------------------------- */
+
+function SoonCard() {
+  return (
+    <div className="relative col-span-3 aspect-[16/7] overflow-hidden rounded-xl border border-zinc-300 dark:border-zinc-800">
+      <LiquidImage src={SOON_IMAGE} alt="Projects coming soon" />
+
+      {/* pointer-events-none so hover still reaches the liquid image below */}
+      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 bg-black/20" />
     </div>
   );
 }
@@ -331,13 +477,18 @@ function LiquidImage({ src, alt }: { src: string; alt: string }) {
 /* -------------------------------------------------------------------------- */
 
 export default function WorkSection() {
+  // One state drives both: "view more" (many projects) and "zoom in" (few).
   const [isExpanded, setIsExpanded] = useState(false);
+
+  // While expanded, the cars at the sides move out of the way.
+  useReportWide("work", isExpanded);
 
   // Skip projects that have no image to show
   const works = projects
     .map((p) => ({ ...p, image: getPreview(p) }))
     .filter((p): p is typeof p & { image: string } => !!p.image);
 
+  const isEmpty = works.length === 0;
   const canExpand = works.length > COLLAPSED_COUNT;
   const visible = isExpanded ? works : works.slice(0, COLLAPSED_COUNT);
 
@@ -356,69 +507,101 @@ export default function WorkSection() {
         width: resizeTransition,
         maxWidth: resizeTransition,
       }}
-      className="mx-auto mt-12 w-full px-4 sm:px-0"
+      className="mx-auto mt-10 w-full px-4 sm:px-0"
     >
       {/* Header */}
       <div className="mb-4 flex items-center justify-between">
-        <span className="text-xs font-medium tracking-wider text-zinc-400">
-          /work
+        <span
+          className={`${handwriting.className} select-none text-md font-bold leading-none text-zinc-500 dark:text-zinc-400`}
+        >
+          /selected work's
         </span>
 
-        {canExpand && (
+        {/* 7+ projects: view more / collapse. 6 or fewer: zoom in / zoom out. */}
+        {!isEmpty && (
           <button
+            type="button"
             onClick={() => setIsExpanded((prev) => !prev)}
-            className="cursor-pointer text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-600 focus:outline-none"
+            aria-label={
+              canExpand
+                ? isExpanded
+                  ? "Collapse projects"
+                  : "Show more projects"
+                : isExpanded
+                  ? "Zoom out"
+                  : "Zoom in"
+            }
+            className={`${handwriting.className} select-none cursor-pointer text-lg font-bold leading-none text-zinc-500 transition-colors hover:text-sky-500 focus:outline-none focus-visible:text-sky-500 dark:text-zinc-400 dark:hover:text-sky-400 ${
+              canExpand ? "" : "hidden sm:block" // zoom does nothing on phones
+            }`}
           >
-            {isExpanded ? "collapse ⤴" : "view more ⤵"}
+            {canExpand
+              ? isExpanded
+                ? "collapse ⤴"
+                : "view more ⤵"
+              : isExpanded
+                ? "zoom out ⤡"
+                : "zoom in ⤢"}
           </button>
         )}
       </div>
 
-      {/* Grid */}
+      {/* Cards: left when zoomed out, centered when zoomed in.
+          select-none + no dragging, so holding the mouse never selects covers. */}
       <motion.div
         layout
-        className="grid grid-cols-3 gap-2"
+        onDragStart={(e) => e.preventDefault()}
+        className={`flex select-none flex-wrap gap-2 ${
+          isExpanded ? "justify-center" : "justify-start"
+        }`}
         transition={{ layout: resizeTransition }}
       >
-        {visible.map((work) => {
-          const gif = isGif(work.image);
-          const external = isExternal(work.href);
+        {isEmpty ? (
+          <SoonCard />
+        ) : (
+          visible.map((work) => {
+            const gif = isGif(work.image);
+            const external = isExternal(work.href);
 
-          return (
-            <motion.div
-              key={work.slug}
-              layout
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{
-                opacity: { duration: 0.2 },
-                layout: resizeTransition,
-              }}
-              className="group relative aspect-[4/3] overflow-hidden rounded-xl border border-zinc-300 dark:border-zinc-800"
-            >
-              <Link
-                href={work.href}
-                aria-label={work.title}
-                {...(external && {
-                  target: "_blank",
-                  rel: "noopener noreferrer",
-                })}
-                className="block h-full w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            return (
+              <motion.div
+                key={work.slug}
+                layout
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{
+                  opacity: { duration: 0.2 },
+                  layout: resizeTransition,
+                }}
+                // One third of the row, minus the two 0.5rem gaps
+                className="group relative aspect-[4/3] w-[calc((100%-1rem)/3)] select-none overflow-hidden rounded-xl border border-zinc-300 dark:border-zinc-800"
               >
-                {gif ? (
-                  <img
-                    src={work.image}
-                    alt={work.title}
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                  />
-                ) : (
-                  <LiquidImage src={work.image} alt={work.title} />
-                )}
-              </Link>
-            </motion.div>
-          );
-        })}
+                <Link
+                  href={work.href}
+                  aria-label={work.title}
+                  draggable={false}
+                  {...(external && {
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                  })}
+                  className="block h-full w-full select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                >
+                  {gif ? (
+                    <img
+                      src={work.image}
+                      alt={work.title}
+                      draggable={false}
+                      className="h-full w-full select-none object-cover transition-transform duration-300 [-webkit-user-drag:none] group-hover:scale-105"
+                    />
+                  ) : (
+                    <LiquidImage src={work.image} alt={work.title} />
+                  )}
+                </Link>
+              </motion.div>
+            );
+          })
+        )}
       </motion.div>
     </motion.div>
   );

@@ -50,5 +50,5 @@ export default async function CaseStudyPage({
   const { slug } = await params;
   const caseStudy = await getCaseStudy(slug);
   if (!caseStudy) notFound();
-  return <CaseStudyView caseStudy={caseStudy} />;
+  return <CaseStudyView caseStudy={caseStudy} slug={slug} />;;
 }

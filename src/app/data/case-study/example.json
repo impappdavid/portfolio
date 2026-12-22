@@ -1,7 +1,9 @@
 {
-  "eyebrow": "/work/project-1",
-  "title": "Orbit: N-body Physics Engine",
+  "eyebrow": "/case-studies/testing",
+  "title": "Testing",
   "description": "A real-time gravitational simulator written in modern C++20. It compares numerical integrators and tracks how well each one conserves energy over long runs.",
+  "date": "2025-06-01",
+  "readTime": "8 min read",
   "tags": ["C++20", "CMake", "OpenGL", "Catch2"],
   "cover": {
     "src": "https://cdn.mos.cms.futurecdn.net/cwfPWpSeMWWZPSMjNvgjzJ.gif",
@@ -43,6 +45,37 @@
             "Scene files for the solar system, binary stars and figure-8 orbits.",
             "Live energy and momentum plots.",
             "Headless mode for benchmarking."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "timeline",
+      "title": "Timeline",
+      "blocks": [
+        {
+          "type": "timeline",
+          "items": [
+            {
+              "when": "Week 1",
+              "title": "Core math and Euler",
+              "text": "Built vec3, body and world, then got a first two-body orbit running with the Euler integrator."
+            },
+            {
+              "when": "Week 3",
+              "title": "Better integrators",
+              "text": "Added Velocity Verlet and RK4 behind a shared interface and wrote the energy conservation tests."
+            },
+            {
+              "when": "Week 5",
+              "title": "Viewer and scenes",
+              "text": "Added the OpenGL viewer, scene files and live energy plots."
+            },
+            {
+              "when": "Week 7",
+              "title": "Profiling and speedup",
+              "text": "Found the force loop was cache-bound and switched to a struct-of-arrays layout."
+            }
           ]
         }
       ]
@@ -141,6 +174,35 @@
       ]
     },
     {
+      "id": "decisions",
+      "title": "Decisions",
+      "blocks": [
+        {
+          "type": "decision-log",
+          "items": [
+            {
+              "title": "Default integrator",
+              "chose": "Velocity Verlet",
+              "rejected": "RK4",
+              "why": "Verlet is symplectic, so energy error stays bounded over long orbital runs, while RK4 drifts slowly in one direction."
+            },
+            {
+              "title": "Engine and renderer",
+              "chose": "Separate static library",
+              "rejected": "Single executable",
+              "why": "Keeping rendering out of the core makes headless benchmarking and testing simple."
+            },
+            {
+              "title": "Memory layout",
+              "chose": "Struct of arrays",
+              "rejected": "Array of body structs",
+              "why": "The force loop touches only positions and masses, so SoA stops it loading unused fields into cache."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "build",
       "title": "Build & Run",
       "blocks": [
@@ -188,6 +250,12 @@
               "caption": "Fig. 4b: energy conservation plot"
             }
           ]
+        },
+        {
+          "type": "before-after",
+          "before": "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1200&q=80",
+          "after": "https://images.unsplash.com/photo-1550745165-9bc0b252726f?w=1200&q=80",
+          "caption": "Fig. 5: force loop profile before and after the struct-of-arrays change"
         }
       ]
     },
@@ -212,8 +280,42 @@
         {
           "type": "links",
           "items": [
-            { "label": "Source code on GitHub", "href": "https://github.com/" },
-            { "label": "Full write-up (PDF)", "href": "https://github.com/" }
+            {
+              "topic": "Case study",
+              "links": [
+                {
+                  "label": "Why Verlet beat RK4 for long orbital runs",
+                  "href": "/work/orbit-case-study"
+                }
+              ]
+            },
+            {
+              "topic": "Source",
+              "links": [
+                {
+                  "label": "orbit on GitHub",
+                  "href": "https://github.com/YOUR_USERNAME/orbit"
+                }
+              ]
+            },
+            {
+              "topic": "Demo",
+              "links": [
+                {
+                  "label": "Orbit: N-body Simulation Demo",
+                  "href": "https://www.youtube.com/watch?v=dGEIsnBRWGs"
+                }
+              ]
+            },
+            {
+              "topic": "Updates",
+              "links": [
+                {
+                  "label": "Development Updates",
+                  "href": "https://x.com/YOUR_USERNAME"
+                }
+              ]
+            }
           ]
         }
       ]

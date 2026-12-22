@@ -1,10 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { motion } from "framer-motion";
+import { Caveat } from "next/font/google";
+import { motion, useReducedMotion, type Variants } from "framer-motion";
 import Link from "next/link";
 import { caseStudies, type CaseStudyEntry } from "@/app/data/case-study";
 import { useViews } from "@/lib/views";
+import { ChartNoAxesColumn } from "lucide-react";
+import { useReportWide } from "@/lib/wide-content";
+
+const handwriting = Caveat({ subsets: ["latin"], weight: ["500", "700"] });
 
 /* -------------------------------------------------------------------------- */
 /*  Tweak these                                                               */
@@ -15,10 +20,8 @@ const COLLAPSED_COUNT = 6;
 /** Above this many total, the expanded grid uses 3 columns instead of 2. */
 const THREE_COL_THRESHOLD = 30;
 
-const resizeTransition = {
-  duration: 0.55,
-  ease: [0.22, 1, 0.36, 1] as const,
-};
+const EASE = [0.22, 1, 0.36, 1] as const;
+const resizeTransition = { duration: 0.55, ease: EASE };
 
 // Full class names so Tailwind can see them. Always 1 column on phones.
 const GRID_CLASS = {
@@ -29,6 +32,15 @@ const GRID_CLASS = {
 const MAX_WIDTH = { 1: 512, 2: 896, 3: 1280 } as const;
 
 const slugs = caseStudies.map((s) => s.slug);
+
+const listVariants: Variants = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.05, delayChildren: 0.05 } },
+};
+const rowVariants: Variants = {
+  hidden: { opacity: 0, y: 8 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.4, ease: EASE } },
+};
 
 /** Group an already-sorted list by year, keeping the order. */
 function groupByYear(list: CaseStudyEntry[]) {
@@ -56,29 +68,35 @@ function formatCount(n: number) {
 /*  Read-only view counter                                                    */
 /* -------------------------------------------------------------------------- */
 
-function Views({ count }: { count: number }) {
+function Views({ count, active }: { count: number; active: boolean }) {
   return (
     <span
-      className="flex shrink-0 items-center gap-1 text-xs font-medium text-zinc-500"
+      className={`flex shrink-0 items-center gap-1 text-xs font-medium transition-colors duration-150 ${
+        active ? "text-sky-500 dark:text-sky-400" : "text-zinc-400"
+      }`}
       aria-label={`${count} views`}
       title="Views"
     >
-      <svg
-        viewBox="0 0 24 24"
-        width="14"
-        height="14"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-        <circle cx="12" cy="12" r="3" />
-      </svg>
+      <ChartNoAxesColumn className="w-4 h-4"/>
       <span className="tabular-nums">{formatCount(count)}</span>
     </span>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  "Coming soon" placeholder (text only)                                     */
+/* -------------------------------------------------------------------------- */
+
+function SoonText() {
+  return (
+    <div className="flex flex-col  justify-center gap-1 rounded-xl   py-2 ">
+      
+      <span
+        className={`${handwriting.className} select-none text-lg font-bold leading-none text-zinc-400`}
+      >
+        coming s00n
+      </span>
+    </div>
   );
 }
 
@@ -101,9 +119,10 @@ function Row({
   views: number;
 }) {
   return (
-    <div
+    <motion.div
+      variants={rowVariants}
       onMouseEnter={onEnter}
-      className="relative flex items-center rounded-lg px-2 py-1.5"
+      className="relative flex items-center rounded-lg px-2 py-2"
     >
       {/* Sliding background hover box */}
       {isHovered && (
@@ -113,35 +132,47 @@ function Row({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ type: "spring", stiffness: 400, damping: 30 }}
-          className="absolute inset-0 rounded-md bg-zinc-300/60 dark:bg-zinc-800/60"
+          className="absolute inset-0 rounded-lg bg-zinc-200/70 dark:bg-zinc-800/60"
         />
       )}
 
-      <div className="relative z-10 flex w-full items-center gap-2">
+      <div className="relative z-10 flex w-full items-center gap-3">
         <Link
           href={study.href}
-          className="flex min-w-0 flex-1 items-center rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           {year !== undefined && (
-            <span className="w-16 shrink-0 select-none font-mono text-xs text-zinc-500">
+            <span
+              className={`${handwriting.className} w-12 shrink-0 select-none text-md font-bold leading-none text-zinc-400`}
+            >
               {year}
             </span>
           )}
 
           <span
-            className={`truncate text-sm transition-colors duration-150 ${
+            className={`truncate text-[13px] font-medium transition-colors duration-150 ${
               isHovered
                 ? "text-zinc-900 dark:text-white"
-                : "text-zinc-900 dark:text-zinc-400"
+                : "text-zinc-700 dark:text-zinc-400"
             }`}
           >
             {study.title}
           </span>
+
+          {/* Dotted leader between the title and the views */}
+          <span
+            aria-hidden="true"
+            className={`mt-1 h-px min-w-3 flex-1 border-b border-dotted transition-colors duration-150 ${
+              isHovered
+                ? "border-sky-400/70"
+                : "border-zinc-300 dark:border-zinc-700"
+            }`}
+          />
         </Link>
 
-        <Views count={views} />
+        <Views count={views} active={isHovered} />
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -150,11 +181,15 @@ function Row({
 /* -------------------------------------------------------------------------- */
 
 export default function CaseStudiesSection() {
+  const reduce = useReducedMotion();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const views = useViews(slugs);
 
+  useReportWide("writings", isExpanded);
+
   const total = caseStudies.length;
+  const isEmpty = total === 0;
   const canExpand = total > COLLAPSED_COUNT;
   const expandedCols: 2 | 3 = total > THREE_COL_THRESHOLD ? 3 : 2;
   const maxWidth = isExpanded ? MAX_WIDTH[expandedCols] : MAX_WIDTH[1];
@@ -169,6 +204,9 @@ export default function CaseStudiesSection() {
       views={views[study.slug] ?? 0}
     />
   );
+
+  // Re-run the stagger whenever the layout switches between the two modes.
+  const listKey = isExpanded ? "expanded" : "collapsed";
 
   return (
     <motion.div
@@ -185,18 +223,22 @@ export default function CaseStudiesSection() {
         width: resizeTransition,
         maxWidth: resizeTransition,
       }}
-      className="mx-auto mt-12 w-full px-4 py-6 sm:px-0"
+      className="mx-auto mt-8 w-full px-4 py-6 sm:px-0"
     >
       {/* Header */}
-      <div className="mb-4 flex items-center justify-between">
-        <span className="text-xs font-medium tracking-wider text-zinc-400">
+      <div className="mb-3 flex items-center justify-between">
+        <span
+          className={`${handwriting.className} select-none text-md font-bold leading-none text-zinc-500 dark:text-zinc-400`}
+        >
           /writings
         </span>
 
         {canExpand && (
           <button
+            type="button"
             onClick={() => setIsExpanded((prev) => !prev)}
-            className="cursor-pointer text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-600 focus:outline-none"
+            aria-expanded={isExpanded}
+            className={`${handwriting.className} select-none cursor-pointer text-md font-bold leading-none text-zinc-500 transition-colors hover:text-sky-500 focus:outline-none focus-visible:text-sky-500 dark:text-zinc-400 dark:hover:text-sky-400`}
           >
             {isExpanded ? "collapse ⤴" : "view more ⤵"}
           </button>
@@ -204,30 +246,52 @@ export default function CaseStudiesSection() {
       </div>
 
       <div className="relative" onMouseLeave={() => setHoveredId(null)}>
-        {isExpanded ? (
+        {isEmpty ? (
+          <SoonText />
+        ) : isExpanded ? (
           /* Expanded: one heading per year, grid underneath */
-          <div className="flex flex-col gap-4">
+          <motion.div
+            key={listKey}
+            variants={listVariants}
+            initial={reduce ? "show" : "hidden"}
+            animate="show"
+            className="flex flex-col gap-5"
+          >
             {groupByYear(caseStudies).map((group) => (
               <div key={group.year}>
-                <div className="select-none px-2 pb-1 font-mono text-xs text-zinc-500">
-                  {group.year}
+                <div className="flex select-none items-center gap-3 px-2 pb-1">
+                  <span
+                    className={`${handwriting.className} text-md font-bold leading-none text-zinc-500 dark:text-zinc-400`}
+                  >
+                    {group.year}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="h-px flex-1 bg-zinc-300 dark:bg-zinc-800"
+                  />
                 </div>
                 <div
-                  className={`grid gap-x-4 gap-y-1 ${GRID_CLASS[expandedCols]}`}
+                  className={`grid gap-x-4 gap-y-0.5 ${GRID_CLASS[expandedCols]}`}
                 >
                   {group.items.map((study) => renderRow(study))}
                 </div>
               </div>
             ))}
-          </div>
+          </motion.div>
         ) : (
           /* Collapsed: single column, year only when it changes */
-          <div className="flex flex-col gap-y-1">
+          <motion.div
+            key={listKey}
+            variants={listVariants}
+            initial={reduce ? "show" : "hidden"}
+            animate="show"
+            className="flex flex-col gap-y-0.5"
+          >
             {caseStudies.slice(0, COLLAPSED_COUNT).map((study, i, arr) => {
               const showYear = i === 0 || study.year !== arr[i - 1].year;
               return renderRow(study, showYear ? study.year : "");
             })}
-          </div>
+          </motion.div>
         )}
       </div>
     </motion.div>

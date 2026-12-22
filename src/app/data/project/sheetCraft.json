@@ -1,0 +1,235 @@
+{
+  "eyebrow": "/work/sheetcraft",
+  "title": "SheetCraft: A Blueprint Drawing Board",
+  "description": "A drawing board that looks like a blueprint. You can draw, measure, animate and ask an AI on your own PC to draw for you. Then you export a picture or a GIF.",
+  "tags": [
+    "Next.js",
+    "TypeScript",
+    "Konva",
+    "Ollama",
+    "Tailwind"
+  ],
+  "cover": {
+    "src": "/sheetCraft/sheetcraft.gif",
+    "caption": "Fig. 1: cover for sheetcraft"
+  },
+  "stats": [
+    {
+      "value": "2026",
+      "label": "Year"
+    },
+    {
+      "value": "Solo",
+      "label": "Role"
+    },
+    {
+      "value": "~4.7k",
+      "label": "Lines of TypeScript"
+    }
+  ],
+  "sections": [
+    {
+      "id": "goals",
+      "title": "Goals",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "I wanted a drawing board that looks like a blueprint. I wanted to measure things on it, and to ask an AI on my own PC to draw for me. Below is the part I found the most fun, the hardest and the most surprising."
+        }
+      ]
+    },
+    {
+      "id": "look",
+      "title": "What it looks like",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "You pick the board color and the shapes. There are 18 colors and six board styles. I made the colors a bit dull on purpose, because the board fills the whole screen and bright colors hurt after a while."
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/colors.gif",
+          "caption": "Fig. 2: the board changing color"
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/drawinganimation.gif",
+          "caption": "Fig. 3: drawing a box, a circle, a triangle and a line"
+        }
+      ]
+    },
+    {
+      "id": "ai-grid",
+      "title": "Teaching the AI to draw",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "My first idea was to ask the AI for shapes with positions in pixels. It was bad at that. Lines did not touch, and a satellite ended up inside the planet."
+        },
+        {
+          "type": "text",
+          "text": "So I changed the question. Now the AI draws on a small 100 by 100 grid, like graph paper, and my app makes the drawing the right size. A circle stays round, and the drawing fits the canvas even when the canvas is small. This is what it sends back for a lamp:"
+        },
+        {
+          "type": "code",
+          "label": "what the AI sends",
+          "code": [
+            "{\"action\":\"draw\",\"subject\":\"a desk lamp\",",
+            "\"plan\":\"shade on top, pole, round base\",",
+            "\"shapes\":[",
+            "  {\"t\":\"poly\",\"points\":[30,20,70,20,80,44,20,44],\"closed\":true},",
+            "  {\"t\":\"line\",\"x1\":50,\"y1\":44,\"x2\":50,\"y2\":84},",
+            "  {\"t\":\"ellipse\",\"cx\":50,\"cy\":88,\"rx\":22,\"ry\":6}",
+            "] }"
+          ]
+        },
+        {
+          "type": "text",
+          "text": "It also has to write down what it is drawing before it draws. Without that, it often drew the wrong thing."
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/drawaflower.gif",
+          "caption": "Fig. 4: asking for something new and watching it draw"
+        }
+      ]
+    },
+    {
+      "id": "copy",
+      "title": "The AI copied my examples",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "I had put a few example drawings in my prompt: a house, a tree and a rocket. Then I asked for a puppy and got a spaceship. I asked for a bicycle and got a house made of boxes. The AI was just copying my examples."
+        },
+        {
+          "type": "text",
+          "text": "The fix was simple. I drew 19 common things by hand, like a house, a bicycle, a dog, a rocket and the earth. When you ask for one of them, the app uses my drawing and does not ask the AI at all. It shows up right away and looks the same every time. For everything else the AI only gets one example of the format, a lamp, so there is nothing to copy."
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/drawspaceship.gif",
+          "caption": "Fig. 5: asking for spaceship"
+        }
+      ]
+    },
+    {
+      "id": "local",
+      "title": "Everything runs on my PC",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "The AI runs with Ollama and the voice runs with Whisper. Both are on my PC, so there is no account and no internet. I did not know that Brave has no speech in the browser, so the microphone did not work at first. That is why I added Whisper. Now you hold the mic and talk, and the AI answers in the language you picked."
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/dictating.gif",
+          "caption": "Fig. 6: saying a formula out loud"
+        }
+      ]
+    },
+    {
+      "id": "rulers",
+      "title": "Rulers that stay readable",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "The rulers go around the canvas, a bit away from the edge. When you zoom out, the numbers do not turn into a mess. The ruler picks a nicer step, like 1, 2, 5, 10, 20, 50, so there is always room between the numbers. To turn pixels into centimeters the app uses this:"
+        },
+        {
+          "type": "equation",
+          "text": "1 cm = 96 ÷ 2.54 ≈ 37.8 px",
+          "note": "how a centimeter becomes pixels"
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/measure.gif",
+          "caption": "Fig. 7: rulers while zooming in and out"
+        }
+      ]
+    },
+    {
+      "id": "motion",
+      "title": "Making things move",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "You can put an effect on anything: typewriter, draw outline, fade, slide, pulse or blink. Only the effects that make sense show up, so a box never gets typewriter."
+        },
+        {
+          "type": "text",
+          "text": "The hardest part was moving a drawing frame by frame. You pick a drawing, add a frame, and move or turn the pieces, like the fire of a rocket. The frame before stays as a faint copy, so you can see how far you moved. For each frame I only save how far each piece moved from where it started. That way, if you move the whole drawing later, the animation still works."
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/spaceshipAnimationNoZoom.gif",
+          "caption": "Fig. 8: a rocket flying up, frame by frame"
+        },
+        {
+          "type": "text",
+          "text": "The camera is only for GIFs. You put yellow frames on the board, and the GIF slides and zooms from one to the next. The slide starts slow, speeds up and slows down at the end, so it does not feel jumpy. You can drag a frame, or type the zoom, like 2.3."
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/zoommove.gif",
+          "caption": "Fig. 9: the camera zooming into one of four boxes"
+        },
+        {
+          "type": "text",
+          "text": "My first GIFs looked blurry and jumpy. They were too small and had too few frames. Now you can pick the size and up to 30 frames per second, and the export window shows a looping preview before you save."
+        },
+        {
+          "type": "figure",
+          "src": "/sheetCraft/30frame.png",
+          "caption": "Fig. 10: exporting a GIF at 30 frames per second"
+        }
+      ]
+    },
+    {
+      "id": "problems",
+      "title": "Problems I ran into",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "Moving around felt slow, because the whole board was redrawn on every mouse move. Now the picture moves first and everything else updates a moment later.",
+            "The drop-down lists opened behind the pop-up windows, so you could not click them. It was only the order of the layers.",
+            "Grouping things by itself was annoying, because things got stuck together. Now you make a group yourself with a right click.",
+            "Small AI models make mistakes. That is why the library exists, and why every AI answer is checked before it is drawn. If one part is wrong, only that part is skipped."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "next",
+      "title": "What I want to do next",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "Let you draw new pieces on a frame of an animation.",
+            "Let the AI draw inside one frame, and only look at that part of the board.",
+            "Add more drawings to the library."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "links",
+      "title": "Links",
+      "blocks": [
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "SheetCraft",
+              "href": "https://github.com/impappdavid/SheetCraft",
+              "description": "A drawing board that looks like a blueprint. You can measure, animate and ask an AI on your own PC to draw for you.",
+              "language": "TypeScript"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

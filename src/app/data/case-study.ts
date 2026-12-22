@@ -1,9 +1,5 @@
 import type { CaseStudy } from "../../types/case-study";
 
-import test from "./case-study/test.json";
-import intuition from "./case-study/intuition.json";
-import intuition2 from "./case-study/simulation-optimization.json";
-
 export type CaseStudyEntry = CaseStudy & {
   slug: string;
   href: string;
@@ -16,15 +12,9 @@ export type CaseStudyEntry = CaseStudy & {
  * sorted by date (newest first).
  */
 const raw: [slug: string, data: unknown][] = [
-  ["test", test],
-  ["intuition", intuition],
-  ["intuition2", intuition2],
-  ["test4", test],
-  ["intuition5", intuition],
-  ["intuition26", intuition2],
-  ["test7", test],
-  ["intuition7", intuition],
-  ["intuition27", intuition2],
+
+  
+  
     // add new ones here: ["my-slug", myJson],
 ];
 

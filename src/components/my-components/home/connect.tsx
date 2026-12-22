@@ -1,562 +1,265 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import {
-  AnimatePresence,
-  motion,
-  useReducedMotion,
-  type Variants,
-} from "framer-motion";
+import { useEffect, useRef, useState } from "react";
+import { Caveat } from "next/font/google";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import ChristmasGift from "@/components/my-components/home/christmas-gift";
+
+const handwriting = Caveat({ subsets: ["latin"], weight: ["500", "700"] });
 
 const EASE = [0.22, 1, 0.36, 1] as const;
-const MAX_MESSAGE = 1000;
-const TOAST_MS = 5000;
 
-type Status = "idle" | "sending" | "sent" | "error";
-type Field = "name" | "email" | "message";
-type Errors = Partial<Record<Field, boolean>>;
-type Sent = { name: string; email: string; message: string; time: string };
+/* Edit these */
+const EMAIL = "impappdavid@gmail.com"; // put your real email here
+const HANDLE = "impappdavid";
 
-const ERROR_TEXT: Record<Field, string> = {
-  name: "Please enter your name.",
-  email: "Please enter a valid email.",
-  message: "Please write at least 10 characters.",
-};
+const LINKS = [
+  { label: "twitter/x", card: `x/${HANDLE}`, href: `https://x.com/${HANDLE}` },
+  {
+    label: "linkedin",
+    card: `linkedin/${HANDLE}`,
+    href: `https://linkedin.com/in/${HANDLE}`,
+  },
+  {
+    label: "github",
+    card: `github/${HANDLE}`,
+    href: `https://github.com/${HANDLE}`,
+  },
+  { label: "resume", card: "view resume", href: "/resume.pdf" }, // file in /public
+];
 
-/* ------------------------------ animations -------------------------------- */
+/* -------------------------------------------------------------------------- */
+/*  Sketch underline: one big hand-drawn curve.                               */
+/*  A faint line is always there; on hover/focus a blue one draws itself      */
+/*  over it from left to right. Use %23 instead of # in the colours.          */
+/* -------------------------------------------------------------------------- */
 
-const formParent: Variants = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.08, delayChildren: 0.05 } },
-};
-const formChild: Variants = {
-  hidden: { opacity: 0, y: 14 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.5, ease: EASE } },
-};
+const curve = (hex: string) =>
+  `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 6' preserveAspectRatio='none'%3E%3Cpath d='M1 4 C30 1.2 62 6 99 2.2' fill='none' stroke='${hex}' stroke-width='1.6' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E")`;
 
-const sentParent: Variants = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.09, delayChildren: 0.45 } },
-};
-const sentChild: Variants = {
-  hidden: { opacity: 0, y: 8 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: EASE } },
-};
+// Change the colours here.
+const UNDERLINE_VARS = {
+  "--u-bl": curve("%23d4d4d8"), // resting line, light mode (zinc-300)
+  "--u-bd": curve("%233f3f46"), // resting line, dark mode  (zinc-700)
+  "--u-hl": curve("%230ea5e9"), // hover line, light mode   (sky-500)
+  "--u-hd": curve("%2338bdf8"), // hover line, dark mode    (sky-400)
+} as React.CSSProperties;
 
-const PARTICLES = Array.from({ length: 12 }, (_, i) => {
-  const angle = (i / 12) * Math.PI * 2;
-  const dist = 30 + (i % 3) * 7;
-  return { x: Math.cos(angle) * dist, y: Math.sin(angle) * dist, d: i * 0.012 };
-});
+// Layer 1 (top) = the blue hover line that grows. Layer 2 = the resting line.
+const underline =
+  "[background-image:var(--u-hl),var(--u-bl)] dark:[background-image:var(--u-hd),var(--u-bd)] " +
+  "bg-[length:0%_7px,100%_7px] bg-left-bottom bg-no-repeat pb-[4px] box-decoration-clone " +
+  "transition-[background-size,color] duration-300 ease-out " +
+  "hover:bg-[length:100%_7px,100%_7px] focus-visible:bg-[length:100%_7px,100%_7px] focus:outline-none";
 
-/* ------------------------------ field styling ----------------------------- */
+/* -------------------------------------------------------------------------- */
+/*  Blue hover card                                                           */
+/* -------------------------------------------------------------------------- */
 
-const inputBase =
-  "w-full rounded-xl border bg-zinc-100/60 px-3 py-2 text-sm text-zinc-800 placeholder:text-zinc-400 transition-colors duration-200 focus:outline-none focus-visible:ring-2 dark:bg-zinc-900/60 dark:text-zinc-100";
-const inputOk =
-  "border-zinc-300 hover:border-zinc-400 focus:border-blue-500 focus-visible:ring-blue-500/30 dark:border-zinc-800 dark:hover:border-zinc-700 dark:focus:border-blue-500";
-const inputBad =
-  "border-red-400 focus:border-red-500 focus-visible:ring-red-500/30 dark:border-red-500/70";
+const TIP_WOBBLE = { filter: "url(#tip-sketch)" } as const;
 
-function FieldWrap({
-  id,
-  label,
-  error,
+// The pencil wobble for the popups. Render <TipDefs /> once inside the section.
+function TipDefs() {
+  return (
+    <svg width="0" height="0" className="absolute" aria-hidden="true" focusable="false">
+      <defs>
+        <filter id="tip-sketch" x="-10%" y="-20%" width="120%" height="140%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="5" result="n" />
+          <feDisplacementMap in="SourceGraphic" in2="n" scale="1.7" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </defs>
+    </svg>
+  );
+}
+
+function Tip({
+  text,
+  forceOpen = false,
+  done = false,
   children,
 }: {
-  id: string;
-  label: string;
-  error?: string;
+  text: string;
+  forceOpen?: boolean;
+  /** The "copied!" state: blue, with a check. */
+  done?: boolean;
   children: React.ReactNode;
 }) {
-  return (
-    <div>
-      <label
-        htmlFor={id}
-        className="mb-1.5 block text-xs font-medium text-zinc-400"
-      >
-        {label}
-      </label>
-      {children}
-      <AnimatePresence initial={false}>
-        {error && (
-          <motion.p
-            id={`${id}-error`}
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="mt-1.5 text-xs text-red-500"
-          >
-            {error}
-          </motion.p>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-}
-
-/* ----------------------------- success badge ------------------------------ */
-
-function SuccessBadge() {
   const reduce = useReducedMotion();
+  const [hover, setHover] = useState(false);
+  const open = hover || forceOpen;
 
   return (
-    <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
-      {!reduce && (
-        <motion.span
-          aria-hidden="true"
-          className="absolute inset-0 rounded-full bg-blue-500/20"
-          initial={{ scale: 0.6, opacity: 0.8 }}
-          animate={{ scale: 1.9, opacity: 0 }}
-          transition={{ duration: 0.9, ease: "easeOut", delay: 0.25 }}
-        />
-      )}
-
-      {!reduce &&
-        PARTICLES.map((p, i) => (
-          <motion.span
-            key={i}
-            aria-hidden="true"
-            className="absolute h-1.5 w-1.5 rounded-full bg-sky-400"
-            initial={{ x: 0, y: 0, scale: 0, opacity: 1 }}
-            animate={{ x: p.x, y: p.y, scale: [0, 1, 0], opacity: [1, 1, 0] }}
-            transition={{ duration: 0.75, ease: "easeOut", delay: 0.4 + p.d }}
-          />
-        ))}
-
-      <motion.svg
-        viewBox="0 0 56 56"
-        className="relative h-12 w-12"
-        initial={reduce ? false : { scale: 0.7 }}
-        animate={{ scale: 1 }}
-        transition={{ type: "spring", stiffness: 260, damping: 16, delay: 0.1 }}
-        aria-hidden="true"
-      >
-        <motion.circle
-          cx="28"
-          cy="28"
-          r="26"
-          fill="none"
-          stroke="#3b82f6"
-          strokeWidth="2"
-          strokeLinecap="round"
-          initial={reduce ? false : { pathLength: 0, rotate: -90 }}
-          animate={{ pathLength: 1, rotate: -90 }}
-          style={{ originX: "50%", originY: "50%" }}
-          transition={{ duration: 0.6, ease: EASE }}
-        />
-        <motion.circle
-          cx="28"
-          cy="28"
-          r="22"
-          fill="#3b82f6"
-          initial={reduce ? false : { scale: 0 }}
-          animate={{ scale: 1 }}
-          style={{ originX: "50%", originY: "50%" }}
-          transition={{ type: "spring", stiffness: 300, damping: 20, delay: 0.3 }}
-        />
-        <motion.path
-          d="M18 29.5 L25 36 L38 21"
-          fill="none"
-          stroke="#fff"
-          strokeWidth="3.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          initial={reduce ? false : { pathLength: 0 }}
-          animate={{ pathLength: 1 }}
-          transition={{ duration: 0.4, ease: "easeOut", delay: 0.5 }}
-        />
-      </motion.svg>
-    </div>
-  );
-}
-
-/* --------------------------------- toast ---------------------------------- */
-
-function Toast({
-  sent,
-  onClose,
-}: {
-  sent: Sent | null;
-  onClose: () => void;
-}) {
-  const reduce = useReducedMotion();
-
-  // Auto-dismiss.
-  useEffect(() => {
-    if (!sent) return;
-    const t = setTimeout(onClose, TOAST_MS);
-    return () => clearTimeout(t);
-  }, [sent, onClose]);
-
-  return (
-    <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-[90] flex justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
-      aria-live="polite"
+    <span
+      className="relative inline-block"
+      onPointerEnter={() => setHover(true)}
+      onPointerLeave={() => setHover(false)}
+      onFocus={() => setHover(true)}
+      onBlur={() => setHover(false)}
     >
-      <AnimatePresence>
-        {sent && (
-          <motion.div
-            key="toast"
-            role="status"
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: 24, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, transition: { duration: 0.18 } }}
-            transition={{ duration: 0.4, ease: EASE }}
-            className="pointer-events-auto relative w-full max-w-sm overflow-hidden rounded-xl border border-zinc-300 bg-white/90 shadow-lg backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/90"
-          >
-            <div className="flex items-start gap-3 p-3.5">
+      {children}
+
+      <span className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2.5 -translate-x-1/2">
+        <AnimatePresence>
+          {open && (
+            <motion.span
+              key="tip"
+              role="tooltip"
+              initial={reduce ? { opacity: 0 } : { opacity: 0, y: 5, scale: 0.92, rotate: -3 }}
+              animate={{ opacity: 1, y: 0, scale: 1, rotate: -1.2 }}
+              exit={{ opacity: 0, y: 4, scale: 0.94 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="relative block whitespace-nowrap px-3.5 py-0.5"
+            >
+              {/* the paper and its pencil outline (only this layer wobbles) */}
               <span
                 aria-hidden="true"
-                className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500 text-white"
+                style={TIP_WOBBLE}
+                className={`absolute inset-0 rounded-[9px_12px_10px_13px/12px_9px_13px_10px] border-[1.5px] bg-white shadow-[2px_2px_0_0_rgba(24,24,27,0.2)] dark:bg-zinc-900 dark:shadow-[2px_2px_0_0_rgba(228,228,231,0.15)] ${
+                  done
+                    ? "border-sky-600 dark:border-sky-400"
+                    : "border-zinc-700 dark:border-zinc-300"
+                }`}
+              />
+
+              {/* the drawn pointer */}
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 16 11"
+                width={16}
+                height={11}
+                className={`absolute left-1/2 top-full -ml-2 -mt-[3px] overflow-visible ${
+                  done ? "text-sky-600 dark:text-sky-400" : "text-zinc-700 dark:text-zinc-300"
+                }`}
+                style={TIP_WOBBLE}
               >
-                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5">
-                  <path
-                    d="M5 12.5 L10 17 L19 7"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                <path
+                  d="M2 0 L8.4 9.2 L14 0"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="fill-white dark:fill-zinc-900"
+                />
+              </svg>
+
+              <span
+                className={`${handwriting.className} relative flex items-center gap-1 text-lg font-bold leading-6 ${
+                  done
+                    ? "text-sky-700 dark:text-sky-300"
+                    : "text-zinc-800 dark:text-zinc-100"
+                }`}
+              >
+                {done && (
+                  <svg viewBox="0 0 16 16" width={14} height={14} aria-hidden="true" style={TIP_WOBBLE}>
+                    <path
+                      d="M2.5 8.6 L6.4 12.4 L13.6 3.6"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+                {text}
               </span>
-
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
-                  Message sent
-                </p>
-                <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
-                  I&apos;ll reply to {sent.email}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Dismiss notification"
-                className="-mr-1 -mt-1 flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Countdown bar */}
-            <motion.div
-              aria-hidden="true"
-              className="h-0.5 origin-left bg-blue-500"
-              initial={{ scaleX: 1 }}
-              animate={{ scaleX: 0 }}
-              transition={{ duration: TOAST_MS / 1000, ease: "linear" }}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </span>
+    </span>
   );
 }
 
-/* --------------------------------- form ----------------------------------- */
+/* -------------------------------------------------------------------------- */
+/*  Section                                                                   */
+/* -------------------------------------------------------------------------- */
 
-export default function ConnectForm() {
+export default function ConnectSection() {
   const reduce = useReducedMotion();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
-  const [website, setWebsite] = useState(""); // honeypot
-  const [sent, setSent] = useState<Sent | null>(null);
-  const [toast, setToast] = useState(false);
-  const [errors, setErrors] = useState<Errors>({});
-  const [status, setStatus] = useState<Status>("idle");
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const clear = (key: Field) =>
-    setErrors((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (status === "sending") return;
-
-    const found: Errors = {
-      name: name.trim().length < 2,
-      email: !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()),
-      message: message.trim().length < 10,
-    };
-    setErrors(found);
-    if (Object.values(found).some(Boolean)) return;
-
-    setStatus("sending");
+  const copyEmail = async () => {
     try {
-      const res = await fetch("/api/contact", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, message, website }),
-      });
-      if (!res.ok) throw new Error("Request failed");
-
-      setSent({
-        name: name.trim().split(/\s+/)[0],
-        email: email.trim(),
-        message: message.trim(),
-        time: new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      });
-      setStatus("sent");
-      setToast(true);
-      setName("");
-      setEmail("");
-      setMessage("");
+      await navigator.clipboard.writeText(EMAIL);
     } catch {
-      setStatus("error");
+      // Fallback for browsers/contexts without the clipboard API
+      const ta = document.createElement("textarea");
+      ta.value = EMAIL;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        /* nothing else to try */
+      }
+      ta.remove();
     }
-  }
+    setCopied(true);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 1800);
+  };
 
   return (
-    <>
-      <motion.section
-        id="connect"
-        initial={reduce ? false : { opacity: 0, y: 18 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, margin: "0px 0px -8% 0px" }}
-        transition={{ duration: 0.55, ease: EASE }}
-        className="relative mt-12 scroll-mt-24"
+    <motion.section
+      id="connect"
+      style={UNDERLINE_VARS}
+      initial={reduce ? false : { opacity: 0, y: 18 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: "0px 0px -8% 0px" }}
+      transition={{ duration: 0.55, ease: EASE }}
+      className="relative mt-8 scroll-mt-24"
+    >
+      <TipDefs />
+      <p
+        className={`${handwriting.className} select-none text-md font-bold leading-none text-zinc-500 dark:text-zinc-400`}
       >
-        <span className="text-xs font-medium tracking-wider text-zinc-400">
-          /connect
-        </span>
-        <h2 className="mt-1 text-lg font-semibold text-zinc-800 dark:text-zinc-100">
-          Get in touch
-        </h2>
-        <p className="mt-2 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">
-          Have a project, a question, or just want to say hello? Send me a
-          message and I&apos;ll reply by email.
-        </p>
+        my inbox is always open
+      </p>
 
-        <div className="mt-4">
-          <AnimatePresence mode="wait" initial={false}>
-            {status === "sent" && sent ? (
-              <motion.div
-                key="sent"
-                variants={sentParent}
-                initial="hidden"
-                animate="show"
-                exit={{ opacity: 0, y: -8, transition: { duration: 0.2 } }}
-                className="rounded-xl border border-zinc-300 bg-zinc-100/60 p-4 dark:border-zinc-800 dark:bg-zinc-900/60"
-              >
-                <div className="flex items-center gap-3">
-                  <SuccessBadge />
-                  <motion.div variants={sentChild} className="min-w-0">
-                    <p className="text-base font-semibold text-zinc-800 dark:text-zinc-100">
-                      Thanks {sent.name}, it&apos;s on its way!
-                    </p>
-                    <p className="mt-0.5 text-xs text-zinc-400">
-                      Sent at {sent.time}
-                    </p>
-                  </motion.div>
-                </div>
+      {/* Email: click to copy */}
+      <div className="mt-3">
+        <Tip text={copied ? "copied!" : "click to copy"} forceOpen={copied} done={copied}>
+          <button
+            type="button"
+            onClick={copyEmail}
+            aria-label={`Copy email address ${EMAIL}`}
+            className={`cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100 ${underline}`}
+          >
+            {EMAIL}
+          </button>
+        </Tip>
+      </div>
 
-                {/* Receipt */}
-                <motion.div
-                  variants={sentChild}
-                  className="mt-4 overflow-hidden rounded-xl border border-zinc-300 dark:border-zinc-800"
-                >
-                  <div className="flex items-center justify-between gap-3 border-b border-zinc-300 bg-zinc-100 px-3 py-1.5 text-xs dark:border-zinc-800 dark:bg-zinc-900">
-                    <span className="text-zinc-500">Your message</span>
-                    <span className="truncate text-zinc-400">{sent.email}</span>
-                  </div>
-                  <p className="line-clamp-3 whitespace-pre-line px-3 py-2.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300">
-                    {sent.message}
-                  </p>
-                </motion.div>
+      {/* Quick DM links */}
+      <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-2 text-sm">
+        <span className="text-zinc-600">quick dm</span>
 
-                <motion.p
-                  variants={sentChild}
-                  className="mt-3 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400"
-                >
-                  I usually reply within a day or two. Keep an eye on your inbox
-                  (and your spam folder, just in case).
-                </motion.p>
-
-                <motion.button
-                  variants={sentChild}
-                  type="button"
-                  onClick={() => setStatus("idle")}
-                  className="mt-3 cursor-pointer text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-800 focus:outline-none focus-visible:text-blue-500 dark:hover:text-zinc-100"
-                >
-                  Write another
-                </motion.button>
-              </motion.div>
-            ) : (
-              <motion.form
-                key="form"
-                onSubmit={onSubmit}
-                noValidate
-                variants={formParent}
-                initial={reduce ? "show" : "hidden"}
-                animate="show"
-                exit={{ opacity: 0, transition: { duration: 0.15 } }}
-                className="space-y-3"
-              >
-                {/* Honeypot: hidden from people and screen readers */}
-                <input
-                  type="text"
-                  name="website"
-                  value={website}
-                  onChange={(e) => setWebsite(e.target.value)}
-                  tabIndex={-1}
-                  autoComplete="off"
-                  aria-hidden="true"
-                  className="absolute left-[-9999px] h-0 w-0 opacity-0"
-                />
-
-                <motion.div
-                  variants={formChild}
-                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
-                >
-                  <FieldWrap
-                    id="cf-name"
-                    label="Name"
-                    error={errors.name ? ERROR_TEXT.name : undefined}
-                  >
-                    <input
-                      id="cf-name"
-                      name="name"
-                      type="text"
-                      autoComplete="name"
-                      placeholder="Your name"
-                      value={name}
-                      onChange={(e) => {
-                        setName(e.target.value);
-                        clear("name");
-                      }}
-                      aria-invalid={!!errors.name}
-                      aria-describedby={
-                        errors.name ? "cf-name-error" : undefined
-                      }
-                      className={`${inputBase} ${errors.name ? inputBad : inputOk}`}
-                    />
-                  </FieldWrap>
-
-                  <FieldWrap
-                    id="cf-email"
-                    label="Email"
-                    error={errors.email ? ERROR_TEXT.email : undefined}
-                  >
-                    <input
-                      id="cf-email"
-                      name="email"
-                      type="email"
-                      autoComplete="email"
-                      placeholder="you@email.com"
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        clear("email");
-                      }}
-                      aria-invalid={!!errors.email}
-                      aria-describedby={
-                        errors.email ? "cf-email-error" : undefined
-                      }
-                      className={`${inputBase} ${errors.email ? inputBad : inputOk}`}
-                    />
-                  </FieldWrap>
-                </motion.div>
-
-                <motion.div variants={formChild}>
-                  <FieldWrap
-                    id="cf-message"
-                    label="Message"
-                    error={errors.message ? ERROR_TEXT.message : undefined}
-                  >
-                    <textarea
-                      id="cf-message"
-                      name="message"
-                      rows={5}
-                      maxLength={MAX_MESSAGE}
-                      placeholder="A project, a question, or just hello..."
-                      value={message}
-                      onChange={(e) => {
-                        setMessage(e.target.value);
-                        clear("message");
-                      }}
-                      aria-invalid={!!errors.message}
-                      aria-describedby={
-                        errors.message ? "cf-message-error" : undefined
-                      }
-                      className={`${inputBase} resize-none leading-relaxed ${
-                        errors.message ? inputBad : inputOk
-                      }`}
-                    />
-                  </FieldWrap>
-                </motion.div>
-
-                <motion.div
-                  variants={formChild}
-                  className="flex items-center justify-between gap-3 pt-1"
-                >
-                  <div className="min-w-0 text-xs" aria-live="polite">
-                    <AnimatePresence mode="wait" initial={false}>
-                      {status === "error" ? (
-                        <motion.span
-                          key="err"
-                          initial={{ opacity: 0, y: 4 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0 }}
-                          transition={{ duration: 0.2 }}
-                          className="block text-red-500"
-                        >
-                          Something went wrong. Please try again.
-                        </motion.span>
-                      ) : message.length > 800 ? (
-                        <span className="tabular-nums text-zinc-400">
-                          {message.length}/{MAX_MESSAGE}
-                        </span>
-                      ) : null}
-                    </AnimatePresence>
-                  </div>
-
-                  <motion.button
-                    type="submit"
-                    disabled={status === "sending"}
-                    whileTap={{ scale: 0.97 }}
-                    className="group flex shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-blue-500 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-blue-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-default disabled:opacity-70 dark:focus-visible:ring-offset-zinc-950"
-                  >
-                    {status === "sending" ? (
-                      <>
-                        <motion.span
-                          aria-hidden="true"
-                          className="h-3 w-3 rounded-full border-2 border-white/40 border-t-white"
-                          animate={{ rotate: 360 }}
-                          transition={{
-                            repeat: Infinity,
-                            duration: 0.7,
-                            ease: "linear",
-                          }}
-                        />
-                        Sending
-                      </>
-                    ) : (
-                      <>
-                        Send message
-                        <span
-                          aria-hidden="true"
-                          className="transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
-                        >
-                          ↗
-                        </span>
-                      </>
-                    )}
-                  </motion.button>
-                </motion.div>
-              </motion.form>
-            )}
-          </AnimatePresence>
-        </div>
-      </motion.section>
-
-      <Toast sent={toast ? sent : null} onClose={() => setToast(false)} />
-    </>
+        {LINKS.map((l) => (
+          <Tip key={l.label} text={l.card}>
+            <a
+              href={l.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`text-black hover:text-blue-500 dark:text-zinc-300 dark:hover:text-white ${underline}`}
+            >
+              {l.label}
+            </a>
+          </Tip>
+        ))}
+      </div>
+      <ChristmasGift />
+    </motion.section>
   );
 }
