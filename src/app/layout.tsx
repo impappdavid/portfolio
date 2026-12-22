@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
 
   title: {
-    default: "Dávid Papp | Developer Portfolio & Projects",
+    default: "Dávid Papp",
     template: "%s | Dávid Papp",
   },
 
