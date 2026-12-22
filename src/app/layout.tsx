@@ -4,8 +4,8 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { CustomCursor } from "@/components/custom-cursor";
 
 export const metadata: Metadata = {
-  title: "Your Portfolio",
-  description: "Portfolio",
+  title: "David Papp",
+  description: "This is my portfolio.",
 };
 
 export default function RootLayout({

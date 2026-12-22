@@ -61,7 +61,7 @@ input:-webkit-autofill:active {
 
 
   .dark {
-    --background: 240 10% 3.9%;
+    --background: 0 0% 13%;
     --foreground: 0 0% 98%;
     --card: 240 10% 3.9%;
     --card-foreground: 0 0% 98%;
@@ -185,13 +185,13 @@ input:-webkit-autofill:active {
 
 
 body::-webkit-scrollbar {
-  width: 6px;
-  width: 6px;
+ width: 0;
 }
 
 body::-webkit-scrollbar-track {
   background: transparent;
   background: transparent;
+  width: 0;
 }
 
 body::-webkit-scrollbar-thumb {
@@ -199,6 +199,7 @@ body::-webkit-scrollbar-thumb {
   border-radius: 20px;
   background-color: rgba(44, 44, 44, 0.466);
   border-radius: 20px;
+  width: 0;
   transition: all .5s;
 }
 
@@ -206,7 +207,7 @@ body::-webkit-scrollbar-thumb:hover {
   cursor: pointer;
   background-color: rgba(59, 59, 59, 0.466);
   border-radius: 20px;
-
+width: 0;
   background-color: rgba(59, 59, 59, 0.466);
   border-radius: 20px;
 
@@ -263,3 +264,16 @@ html.custom-cursor,
 html.custom-cursor * {
   cursor: none !important;
 }
+
+
+::selection {
+  background-color: #3f3f46; /* soft pencil-blue highlight */
+  color: white;
+}
+
+.dark ::selection {
+  background-color: rgb(255, 255, 255);
+  color: black;
+  text-decoration-color: white;
+}
+

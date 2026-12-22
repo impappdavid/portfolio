@@ -1,0 +1,58 @@
+{
+  "title": "Not Just Taste, But Intuition",
+  "description": "Good design decisions often feel like instinct. This is how I try to turn that instinct into something I can explain, test and repeat.",
+  "date": "2026-03-14",
+  "readTime": "5 min read",
+  "tags": ["Design", "Process"],
+  "cover": {
+    "src": "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1600&q=80",
+    "caption": "Fig. 1: three spacing options compared side by side"
+  },
+  "sections": [
+    {
+      "id": "intro",
+      "title": "Intro",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "Taste is knowing what looks right. Intuition is knowing why, quickly enough that it feels like a feeling. The second one can be trained."
+        },
+        {
+          "type": "callout",
+          "label": "Idea",
+          "text": "Intuition is compressed experience. The more deliberate comparisons you make, the better it gets."
+        }
+      ]
+    },
+    {
+      "id": "practice",
+      "title": "Practice",
+      "blocks": [
+        {
+          "type": "list",
+          "ordered": true,
+          "items": [
+            "Make three versions of every decision, not one.",
+            "Write down one sentence on why the winner wins.",
+            "Revisit old decisions after a month and check if the sentence still holds."
+          ]
+        },
+        {
+          "type": "figure",
+          "src": "https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=1200&q=80",
+          "caption": "Fig. 2: the same card at three levels of density"
+        }
+      ]
+    },
+    {
+      "id": "takeaway",
+      "title": "Takeaway",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "You don't need to distrust your gut. You need to give it better data."
+        }
+      ]
+    }
+  ]
+}
