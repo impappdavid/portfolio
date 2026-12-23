@@ -27,7 +27,6 @@ const LINKS = [
     card: `github/${HANDLE}`,
     href: `https://github.com/${HANDLE}`,
   },
-  { label: "resume", card: "view resume", href: "/resume.pdf" }, // file in /public
 ];
 
 /* -------------------------------------------------------------------------- */
