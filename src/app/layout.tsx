@@ -1,6 +1,7 @@
 
 import type { Metadata } from "next";
 import "./globals.css";
+
 import { ThemeProvider } from "@/components/theme-provider";
 import SketchCursor from "@/components/sketch-cursor";
 import ThemeString from "@/components/theme-string";
@@ -44,11 +45,11 @@ export const metadata: Metadata = {
     locale: "en_US",
     url: siteUrl,
     siteName: "Dávid Papp",
-    title: "Dávid Papp | Developer Portfolio & Projects",
+    title: "Dávid Papp | Developer Portfolio",
     description,
     images: [
       {
-        url: "/opengraph-image.png",
+        url: "/og-image.png",
         width: 1200,
         height: 630,
         alt: "Dávid Papp - Developer Portfolio",
@@ -58,11 +59,11 @@ export const metadata: Metadata = {
 
   twitter: {
     card: "summary_large_image",
-    title: "Dávid Papp | Developer Portfolio & Projects",
+    title: "Dávid Papp | Developer Portfolio",
     description,
     images: [
       {
-        url: "/twitter-image.png",
+        url: "/og-image.png",
         alt: "Dávid Papp - Developer Portfolio",
       },
     ],
